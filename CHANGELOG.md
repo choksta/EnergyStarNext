@@ -10,7 +10,7 @@
   - 诊断包 `info.txt` 增加 WMI 硬件摘要：`battery-present` / `cpu` / `gpu` / `model`（`Metrics.WmiList` / `Metrics.HasBattery`）。
   - 安装器 `MinVersion=10.0.17763`（Windows 10 1809+）。
   - `--selftest` 37 项（新增 PickBest(0) 与跨品牌白名单断言）。
-- **开源到 GitHub**：根 `README.md`（含完整功能说明/兼容性/命令行/FAQ）、`LICENSE`（GPL-3.0）、`.gitignore`、`docs/screenshot.png`；公开仓库 `choksta/EnergyStarNext` + Release `v0.9.0`（Setup.exe、zip、sha256）。**不使用 GitHub Actions**：删除 v0.8.0 的 CI 占位工作流，仓库 Actions 已关闭；构建 / 自检 / 打包 / 发布全部由本机 `scripts\release.ps1` 完成。
+- **开源到 GitHub**：根 `README.md`（含完整功能说明/兼容性/命令行/FAQ）、`LICENSE`（GPL-3.0）、`.gitignore`；公开仓库 `choksta/EnergyStarNext` + Release `v0.9.0`（Setup.exe、zip、sha256）。**不使用 GitHub Actions**：删除 v0.8.0 的 CI 占位工作流，仓库 Actions 已关闭；构建 / 自检 / 打包 / 发布全部由本机 `scripts\release.ps1` 完成。README 不配图。
 
 ## v0.8.0 — 2026-12-26
 

@@ -2,8 +2,6 @@
 
 > 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX) 思路重写的 Windows 11 离电续航工具：**WinUI 3 / Fluent 原生界面**，前台感知的后台节流 + 熄屏深档 + 音频豁免 + 多屏/HDR 刷新率，**零遥测、只使用公开 Win32 API**。
 
-![主界面](docs/screenshot.png)
-
 ## 这是什么
 
 EnergyStar Next 在电池供电时做三件事，让笔记本续航更长、风扇更安静：
@@ -149,7 +147,6 @@ EnergyStarNext.WinUI/           WinUI 3 应用（入口）
   Assets/  README.md
 installer/                      Inno Setup 脚本 + 中文向导 + 运行时检测/补装脚本
 scripts/                        release.ps1（一条龙发布）、install/uninstall、sign.ps1、ui_smoke.py、power_probe.py
-docs/screenshot.png             README 截图
 CHANGELOG.md                    版本历史
 LICENSE                         GPL-3.0
 ```

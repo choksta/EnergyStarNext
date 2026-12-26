@@ -30,7 +30,7 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 - `EnergyStarNext.WinUI\` — WinUI 3 入口：App / MainWindow / TrayController / PowerNotificationWindow / Metrics
 - `installer\` — Inno 脚本 + 中文向导 + runtime_check / runtime_bootstrap
 - `scripts\` — release.ps1 / sign.ps1 / install.ps1 / uninstall.ps1 / ui_smoke.py / power_probe.py
-- `docs\screenshot.png`、`LICENSE`（GPL-3.0）、`CHANGELOG.md`
+- `LICENSE`（GPL-3.0）、`CHANGELOG.md`
 
 ## 当前状态
 
