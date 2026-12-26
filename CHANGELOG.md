@@ -5,7 +5,7 @@
 - **修复托盘菜单点击无反应（含「退出」）**：`H.NotifyIcon` 默认 `ContextMenuMode.PopupMenu`，会把 XAML `MenuFlyout` 转成系统原生弹出菜单，点击项时只执行 `Command`（`PopupItem.Click` → `flyoutItem.Command?.TryExecute`），不会触发 `MenuFlyoutItem.Click` 事件。之前所有托盘菜单项（打开主界面 / 暂停节流 / 插电时也节流 / 离电自动降刷新率 / 启用休眠 / 导出诊断 / 检查更新 / 打开日志 / 退出）都绑的 `Click`，所以菜单能弹出但点任何一项都无效。改用 `Command = new RelayCommand(...)` 绑定全部菜单项（含 `ToggleMenuFlyoutItem`）；该模式下 `MenuFlyout.Opening` 也不会触发，勾选状态改由 `UpdateTray()` 调 `SyncMenu()` 同步。
 - 托盘菜单与退出路径增加日志：`tray menu: <项>`、`exit: requested` 及引擎/刷新率/托盘释放/关窗失败原因。
 - 验证（Debug 0.11.0 真实模式逐项点击）：托盘「退出」→ `tray menu: 退出` → `exit: requested` → 还原 120Hz、清 `throttled.json`/`display.json` 并退出；托盘「暂停节流」→ `paused`、清状态；「插电时也节流」写入配置；「检查更新…」触发 manual check 并显示窗口。窗口侧：暂停/恢复、能耗详情弹窗（含 AC 下点「测一测」提示需离电）、插电节流/离电降刷新/音频豁免/开机自启四个开关、补齐推荐白名单、保存规则、白名单添加（搜索 wps → 勾选 wpscloudsvr.exe → 加入）与移除、导出诊断（zip 4 文件）、打开日志、退出程序、底部「检查更新」均已点测；更新弹窗用临时 0.10.0 构建对新版 0.11.0 实测：自动/手动发现新版本 → 弹窗 → 下载安装包 10.68MB（`.part` → 校验大小 → 改名）→ 按钮变「运行安装包」。`--selftest` 58 项通过。
-- 未点测：托盘「打开主界面/启用休眠（UAC）/导出诊断/打开日志」与弹窗「打开发布页/运行安装包」未单独点击（与已验证项共用 Command/Process.Start 路径；运行安装包走已单独验证过的 Setup）。
+- 更新弹窗「运行安装包」也实测通过（临时 0.10.0 构建 → 自动发现 v0.11.1 → 弹窗 → 下载 10684898 字节 → 点「运行安装包」→ 应用优雅退出并还原 120Hz，启动 Setup 出现「选择安装语言」窗口）。未单独点测：托盘「打开主界面/启用休眠（UAC）/导出诊断/打开日志」与弹窗「打开发布页」（与已验证项共用 Command/Process.Start 路径）。
 
 ## v0.11.0 — 2026-12-27
 
