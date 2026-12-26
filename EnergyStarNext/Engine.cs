@@ -81,6 +81,9 @@ internal sealed class Engine : IDisposable
 
     public Action? Changed;
 
+    /// <summary>启动时对账 throttled.json 发现上次没正常退出、并已还原的残留进程数（0 = 正常）。</summary>
+    public int RecoveredOnStart { get; private set; }
+
     private long Now => Environment.TickCount64;
 
     public Engine(Settings s, bool useHook, bool startTimer)
@@ -599,6 +602,7 @@ internal sealed class Engine : IDisposable
                 finally { Native.CloseHandle(h); }
             }
             File.Delete(JournalPath);
+            RecoveredOnStart = n;
             if (n > 0) Log.Info($"crash-recovery: restored {n} leftover process(es)");
         }
         catch (Exception e) { Log.Info("journal recover failed: " + e.Message); }

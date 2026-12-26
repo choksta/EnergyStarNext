@@ -129,6 +129,10 @@ internal static class Updater
     private static string GetString(JsonElement obj, string name)
         => obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() ?? "" : "";
 
+    /// <summary>是否该向用户提示这个版本：有更新，且不是用户点过「跳过此版本」的那个（手动检查不受此限）。</summary>
+    public static bool ShouldOffer(bool hasUpdate, string? latest, string? skippedVersion)
+        => hasUpdate && (string.IsNullOrEmpty(skippedVersion) || !string.Equals(skippedVersion, latest, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>从 sha256 文件内容提取 64 位十六进制哈希（支持 "HASH  filename" 或纯 HASH）；解析失败返回空串。</summary>
     public static string ParseSha256(string? text)
     {

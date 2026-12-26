@@ -80,7 +80,11 @@ internal sealed class DisplayPower
         catch { }
     }
 
-    public bool LowerTo(int target)
+    /// <summary>内屏判定：DisplayConfig 里 outputTechnology 为 INTERNAL（eDP 面板）；其余（HDMI/DP/USB-C 外接）不算。</summary>
+    public static bool IsInternalTarget(in Native.DISPLAYCONFIG_PATH_TARGET_INFO t)
+        => t.outputTechnology == Native.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL;
+
+    public bool LowerTo(int target, bool internalOnly = false)
     {
         if (_lowered) return true;
         if (!QueryActive(out var paths, out _) || paths.Length == 0)
@@ -94,6 +98,7 @@ internal sealed class DisplayPower
             ref var p = ref newPaths[i];
             if (p.targetInfo.targetAvailable == 0) continue;
             var t = p.targetInfo;
+            if (internalOnly && !IsInternalTarget(t)) continue; // 只动内屏时跳过外接显示器
             if (t.refreshRate.Denominator == 0 || t.refreshRate.Numerator == 0) continue;
             double cur = (double)t.refreshRate.Numerator / t.refreshRate.Denominator;
             if (cur <= target + 1) continue; // 这块屏已经够低
@@ -122,7 +127,7 @@ internal sealed class DisplayPower
         _saved.AddRange(changed);
         _lowered = true;
         Persist();
-        Log.Info($"display: lowered {changed.Count} display(s) toward {target}Hz (battery)");
+        Log.Info($"display: lowered {changed.Count} display(s) toward {target}Hz (battery{(internalOnly ? ", internal only" : "")})");
         return true;
     }
 

@@ -47,6 +47,14 @@ internal static class Native
     public const uint DISPLAYCONFIG_PATH_MODE_IDX_INVALID = 0xFFFFFFFF;
     public const uint DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
     public const int ERROR_INSUFFICIENT_BUFFER = 122;
+    // DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL（笔记本内屏；eDP 面板通常报这个值）
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL = 0x80000000;
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr GetCurrentProcess();
+    // 释放工作集（把物理内存页还给系统；被再次访问时会自动换回）。只影响常驻内存数字，不改语义。
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    public static extern bool K32EmptyWorkingSet(IntPtr hProcess);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct LUID

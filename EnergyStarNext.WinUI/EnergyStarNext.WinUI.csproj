@@ -17,7 +17,7 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.12.1</Version>
+    <Version>0.13.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -78,6 +78,7 @@
     <Compile Include="..\EnergyStarNext\MarkdownLite.cs" Link="Core\MarkdownLite.cs" />
     <Compile Include="..\EnergyStarNext\ProcessEnergy.cs" Link="Core\ProcessEnergy.cs" />
     <Compile Include="..\EnergyStarNext\BatteryHealth.cs" Link="Core\BatteryHealth.cs" />
+    <Compile Include="..\EnergyStarNext\StandbyDiag.cs" Link="Core\StandbyDiag.cs" />
     <Compile Include="..\EnergyStarNext\Tests.cs" Link="Core\Tests.cs" />
   </ItemGroup>
 

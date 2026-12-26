@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.13.0 — 2026-12-27
+
+复盘 P0/P1 清单收口（v0.12 已做：更新 SHA-256、自动检查开关、原子写+损坏备份、Markdown 清洗、下载取消）。本版补齐其余功能项：
+
+**可信 / 可靠（P0 收尾）**
+- **配置损坏启动提示**：`Settings.Load` 记录损坏备份文件名，主界面 InfoBar 警告「配置文件损坏，已另存为 `config.json.corrupt-…` 并重置为默认规则」。
+- **上次异常退出恢复提示**：`Engine.RecoveredOnStart`；启动对账 `throttled.json` 后 InfoBar 显示「上次未正常退出：已还原 N 个被节流的后台进程」。
+- **卸载前优雅退出**：安装器新增 `[UninstallRun]` 调 `EnergyStarNext.exe --exit`，先还原被节流进程与刷新率再删文件。
+- （代码签名仍待证书，不在本版范围。）
+
+**看得见的收益（P1）**
+- **能耗弹窗**：进程能耗 Top 6 每行加「加入白名单」；A/B 对照改为保留历史（最多 12 次），「今日约省」改用可信实测 Δ% 的**中位数**推算，只测过 1 次时提示建议复测；新增**待机诊断**（`powercfg /a` 睡眠状态、`/lastwake`、`/devicequery wake_armed`，按 OEM 代码页解码重定向输出）；「待机报告（需管理员）…」按需提权生成 `powercfg /sleepstudy` HTML 并打开；「电池与电源设置…」+ 充电上限（80%）建议。
+- **场景**：托盘菜单新增「临时暂停 30 分钟」「临时暂停 1 小时」「暂停到插电」「2 小时内不降刷新率（演示/会议）」；状态卡显示「已暂停（暂停至 HH:mm）/（暂停到插电）」，副标题显示演示模式截止时间；定时检查每 10 秒一次，到点自动恢复。
+- **多屏**：「仅降内屏（外接显示器保持原刷新率）」开关（`DISPLAYCONFIG_PATH_TARGET_INFO.outputTechnology == INTERNAL` 判定内屏）。
+- **交互**：「关于与帮助」弹窗（版本、GitHub/Releases、常见问题、重看首次引导、打开配置文件夹，托盘也有入口）；规则冲突提示（同一条同时在白/黑名单，黑名单优先）；配置导入/导出（JSON，文件选择器）；被节流进程列表搜索；更新弹窗「跳过此版本」（自动检查不再提示，手动检查仍会弹出）。
+- **内存**：窗口隐藏到托盘后 `K32EmptyWorkingSet` 归还工作集——实测 213MB → 56MB；私有提交（~143MB）不变，懒加载主窗口未做。
+
+**测试**：`--selftest` 72 → 89 项（FindConflicts、配置 JSON 导入导出往返、ShouldOffer、EnergyBook.Median/中位数 EffectiveDeltaPct/历史重载、StandbyDiag 中英文睡眠状态与唤醒解析、GBK/UTF-8/UTF-16 控制台输出解码、DisplayPower.IsInternalTarget）。
+
+**实测（Debug 真机）**：搜索框输入 conhost → 52 个已压进程筛出 7 个；能耗弹窗新板块（中位数文案、待机「新式待机（S0 低功耗空闲）· 休眠未启用 · 无记录 · 可唤醒设备 USB4 根路由器」）；关于 → 重看首次引导 → 返回；模拟 `throttled.json` 残留 + 活进程 → 启动日志 `crash-recovery: restored 1` 且 InfoBar「已还原 1 个」；破坏 config.json → InfoBar 黄条提示并生成 `.corrupt-` 备份（测试后已还原配置）；关闭窗口后工作集 213MB → 56MB；临时钩子验证 15 秒临时暂停 + 25 秒演示模式：`pause-for → paused → display restored → resume timed pause: timer expired → resumed → refresh-hold: expired → lowered 60Hz`。
+**未逐项点测**：托盘新增菜单项与「关于与帮助…」入口（沿用已实测的 Command 绑定机制）、导入/导出文件选择器、待机报告 UAC 提权、暂停到插电（需真实插拔电源）。
+
 ## v0.12.1 — 2026-12-27
 
 - **修复：更新弹窗点「取消下载」会把整个弹窗关掉**。`OnUpdateSecondary` 在下载中处理取消时漏了 `args.Cancel = true`，ContentDialog 默认点任意按钮就关闭，用户刚点了取消弹窗就没了，也看不到「已取消下载。」的结果提示。现在取消后弹窗保留：提示「已取消下载。」、进度条收起、主按钮恢复「下载安装包」、次级按钮恢复「打开发布页」，`.part` 临时文件同步删除，可立即重新下载。

@@ -3,7 +3,7 @@
 ; Update MyAppVersion together with EnergyStarNext.WinUI.csproj <Version> on each release.
 
 #define MyAppName "EnergyStar Next"
-#define MyAppVersion "0.12.1"
+#define MyAppVersion "0.13.0"
 #define MyAppExeName "EnergyStarNext.exe"
 #define MyAppPublisher "EnergyStar Next (GPL-3.0)"
 
@@ -56,6 +56,10 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\*"
 Type: dirifempty; Name: "{app}"
+
+[UninstallRun]
+; 卸载/覆盖升级前先让正在运行的实例优雅退出（还原被节流进程与刷新率，清理状态文件），再删文件
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--exit"; Flags: runhidden; RunOnceId: "StopRunningAppBeforeUninstall"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent

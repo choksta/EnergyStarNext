@@ -35,6 +35,10 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _infoTimer;
     private readonly ObservableCollection<ProcRow> _rows = new();
+    private readonly List<ProcRow> _allRows = new();
+    private string _procFilter = "";
+    private StandbyDiagInfo? _standby;
+    private bool _standbyAsked;
     private readonly List<ProcChoice> _addChoices = new();
     private readonly ObservableCollection<ProcChoice> _addFiltered = new();
     private string? _rowsSig;
@@ -78,6 +82,7 @@ public sealed partial class MainWindow : Window
 
         var ver = typeof(MainWindow).Assembly.GetName().Version;
         FooterText.Text = $"EnergyStar Next v{ver?.Major}.{ver?.Minor}.{ver?.Build} · 基于 EnergyStarX 思路重写 · 零遥测 · 只使用公开 Win32 API";
+        AboutVersionText.Text = $"EnergyStar Next v{CurrentVersion}（WinUI 3 / Fluent，GPL-3.0）";
 
         _appWindow.Closing += (_, e) =>
         {
@@ -85,6 +90,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             _appWindow.Hide();
             _ctl.NotifyHiddenToTrayOnce();
+            _ctl.TrimWorkingSet(); // 隐藏到托盘后把工作集还给系统（下次打开自动换回）
         };
 
         _infoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
@@ -104,13 +110,18 @@ public sealed partial class MainWindow : Window
         if (!_built) return;
         if (!_sizedForDpi && Root.XamlRoot != null) { _sizedForDpi = true; SizeAndCenter(); }
         if (!_ctl.Settings.DryRun) _ = AutoCheckUpdatesAsync();
+        // 启动提示：配置损坏被重建 / 上次没正常退出（被强杀）已按记录还原
+        if (Settings.LoadRecoveryNote.Length > 0 && !_ctl.Settings.DryRun)
+            ShowInfo($"配置文件损坏，已另存为 {Settings.LoadRecoveryNote} 并重置为默认规则（白/黑名单为空）", InfoBarSeverity.Warning);
+        else if (_ctl.Engine.RecoveredOnStart > 0)
+            ShowInfo($"上次未正常退出：已还原 {_ctl.Engine.RecoveredOnStart} 个被节流的后台进程", InfoBarSeverity.Informational);
         if (_ctl.Settings.FirstRunDone) return;
         DispatcherQueue.TryEnqueue(async () => await ShowOnboardingAsync());
     }
 
-    private async Task ShowOnboardingAsync()
+    private async Task ShowOnboardingAsync(bool force = false)
     {
-        if (_ctl.Settings.FirstRunDone) return;
+        if (!force && _ctl.Settings.FirstRunDone) return;
         try
         {
             OnboardDialog.XamlRoot = Root.XamlRoot;
@@ -141,7 +152,7 @@ public sealed partial class MainWindow : Window
             else { uint dpi = GetDpiForWindow(_hwnd); if (dpi > 0) scale = dpi / 96.0; }
         }
         catch { }
-        int w = (int)(1000 * scale), h = (int)(972 * scale);
+        int w = (int)(1000 * scale), h = (int)(1000 * scale);
         var wa = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         if (wa.Width > 0 && wa.Height > 0)
         {
@@ -181,10 +192,13 @@ public sealed partial class MainWindow : Window
             var eng = _ctl.Engine;
             bool active = eng.ActiveNow && !eng.Paused;
 
-            StatusText.Text = eng.StatusLine;
+            string pauseDetail = _ctl.PauseDetail;
+            StatusText.Text = pauseDetail.Length > 0 ? $"{eng.StatusLine}（{pauseDetail}）" : eng.StatusLine;
             StatusDot.Opacity = active ? 1.0 : 0.3;
             string fg = eng.ForegroundName;
-            SubText.Text = $"{(onBattery ? "离电" : "插电")} · 直流模式：{SysPower.OverlayName()} · 休眠{(SysPower.HibernateEnabled() ? "已启用" : "未启用")} · 熄屏深档{(eng.DeepActive ? "已激活" : "待命")} · 前台：{(fg.Length > 0 ? fg : "—")}";
+            string holdDetail = _ctl.RefreshHoldDetail;
+            SubText.Text = $"{(onBattery ? "离电" : "插电")} · 直流模式：{SysPower.OverlayName()} · 休眠{(SysPower.HibernateEnabled() ? "已启用" : "未启用")} · 熄屏深档{(eng.DeepActive ? "已激活" : "待命")} · 前台：{(fg.Length > 0 ? fg : "—")}"
+                           + (holdDetail.Length > 0 ? " · " + holdDetail : "");
 
             var (online, watts) = Metrics.Power();
             var book = _ctl.EnergyBook;
@@ -197,21 +211,26 @@ public sealed partial class MainWindow : Window
             AudioSwitch.IsOn = _ctl.Settings.AudioExemption;
             AutoStartSwitch.IsOn = _ctl.IsAutoStartEnabled();
             AutoCheckSwitch.IsOn = _ctl.Settings.AutoCheckUpdates;
+            InternalOnlyCheck.IsChecked = _ctl.Settings.RefreshInternalOnly;
             int combo = Array.IndexOf(RefreshChoices, _ctl.Settings.BatteryRefreshRate);
             if (RefreshCombo.SelectedIndex != (combo < 0 ? 0 : combo)) RefreshCombo.SelectedIndex = combo < 0 ? 0 : combo;
             PauseButton.Content = eng.Paused ? "恢复节流" : "暂停节流";
 
             var items = eng.ThrottledSnapshot();
-            string sig = string.Join(",", items.Select(x => x.Pid));
+            string sig = string.Join(",", items.Select(x => x.Pid)) + "|" + _procFilter;
             if (sig != _rowsSig)
             {
                 _rowsSig = sig;
-                _rows.Clear();
+                _allRows.Clear();
                 foreach (var (pid, name) in items.OrderBy(x => x.Name, StringComparer.Ordinal))
-                    _rows.Add(new ProcRow { Name = name, Display = $"{name}  ({pid})" });
+                    _allRows.Add(new ProcRow { Name = name, Display = $"{name}  ({pid})" });
+                _rows.Clear();
+                foreach (var r in _allRows.Where(MatchesProcFilter)) _rows.Add(r);
             }
-            CountText.Text = $"被节流的后台进程（{items.Count}）";
-            EmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            bool filtered = _procFilter.Length > 0 && _rows.Count != items.Count;
+            CountText.Text = $"被节流的后台进程（{items.Count}）" + (filtered ? $" · 匹配 {_rows.Count}" : "");
+            EmptyText.Text = items.Count == 0 ? "当前没有后台进程被节流" : "没有匹配的进程";
+            EmptyText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             _ctl.UpdateTray();
             if (_energyOpen) RefreshEnergyDialog();
@@ -279,24 +298,28 @@ public sealed partial class MainWindow : Window
             string fullH = health.FullMWh > 0 ? $"{health.FullMWh:0} mWh" : "—";
             string wear = health.DesignMWh > 0 && health.FullMWh > 0 ? $"{health.WearPct:0.0}%" : "—";
             string cyc = health.Cycles.HasValue ? $"{health.Cycles} 次" : "未提供";
-            EnergyHealthText.Text = $"电池健康：设计 {design} · 满充 {fullH} · 损耗 {wear} · 循环 {cyc}";
+            EnergyHealthText.Text = $"电池健康：设计 {design} · 满充 {fullH} · 损耗 {wear} · 循环 {cyc}\n充电习惯：厂商控制中心若有「充电上限 / 养护模式（如 80%）」建议开启，长期插电更护电池；没有就到「电池设置」里开节电模式。";
         }
         else EnergyHealthText.Text = "电池健康：读取中或当前设备不支持…";
 
-        // 节省（只认最近一次可靠对照实测）
+        // 节省（按可信对照实测 Δ% 的中位数推算；单次波动大，多次取中位数更稳）
+        double pct = book.EffectiveDeltaPct;
+        int relN = book.ReliableAbCount;
         double saved = book.EstimateSavedMWh(DateTime.Now);
-        if (ab != null && ab.Reliable && ab.DeltaPct > 0 && saved > 0)
+        if (ab != null && pct > 0 && saved > 0)
         {
             double min = EnergyBook.SavedMinutes(saved, ab.AvgOnW);
-            EnergySavedText.Text = $"今日约省 {saved:0} mWh ≈ {min:0.#} 分钟续航（按 {ab.Time} 本机对照实测 −{ab.DeltaPct:0.#}% 推算）";
+            EnergySavedText.Text = relN > 1
+                ? $"今日约省 {saved:0} mWh ≈ {min:0.#} 分钟续航（按 {relN} 次可信对照实测的中位数 −{pct:0.#}% 推算）"
+                : $"今日约省 {saved:0} mWh ≈ {min:0.#} 分钟续航（按可信对照实测 −{pct:0.#}% 推算）";
         }
-        else if (ab != null && ab.Reliable && ab.DeltaPct > 0)
+        else if (ab != null && pct > 0)
         {
             EnergySavedText.Text = "今日约省：今天还没有离电记录";
         }
         else if (ab != null)
         {
-            EnergySavedText.Text = "今日约省：上次对照实测不可靠 / 没测出收益，暂不推算（可以重测）";
+            EnergySavedText.Text = "今日约省：对照实测不可靠 / 没测出收益，暂不推算（可以重测）";
         }
         else
         {
@@ -304,24 +327,17 @@ public sealed partial class MainWindow : Window
         }
 
         AbResultText.Text = ab == null ? "对照实测：还没有结果"
-            : $"对照实测（{ab.Time}）：节能生效 {ab.AvgOnW:0.0} W vs 全部暂停 {ab.AvgOffW:0.0} W → 省 {ab.DeltaW:0.0} W（{ab.DeltaPct:0.#}%）· 标准误 ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}";
+            : $"最近一次（{ab.Time}）：节能生效 {ab.AvgOnW:0.0} W vs 全部暂停 {ab.AvgOffW:0.0} W → 省 {ab.DeltaW:0.0} W（{ab.DeltaPct:0.#}%）· 标准误 ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}";
+        var hist = book.AbHistory;
+        AbHistoryText.Text = hist.Count == 0 ? "" :
+            $"历史 {hist.Count} 次（可信 {relN} 次）：" + string.Join("，", hist.Take(6).Select(a => $"{a.DeltaPct:0.#}%{(a.Reliable ? "" : "（不可信）")}"))
+            + (relN == 1 ? " · 只测过 1 次，建议换不同负载再测几次，中位数更稳。" : " · 「约省」按可信值的中位数推算。");
         AbStatusText.Text = _ctl.AbTestStatus;
         AbButton.IsEnabled = !_ctl.AbTestRunning;
 
-        // 进程能耗影响排行（按 CPU 时间；只反映 CPU 占用，不是瓦数）
-        var top = _ctl.ProcessEnergy.Top(6);
-        if (top.Count == 0) ProcessTopText.Text = "（启动 10 秒后开始统计）";
-        else
-        {
-            var throttledSet = new HashSet<string>(_ctl.Engine.ThrottledSnapshot().Select(x => $"{x.Pid}:{x.Name}"));
-            var topSb = new StringBuilder();
-            foreach (var row in top)
-            {
-                string mark = throttledSet.Contains($"{row.Pid}:{row.Name}") ? "  已节流" : "";
-                topSb.AppendLine($"{row.Name,-22} cpu {row.CpuMs / 1000.0,6:0.0}s  全机平均 {row.AvgCpuPct,4:0.0}%{mark}");
-            }
-            ProcessTopText.Text = topSb.ToString().TrimEnd();
-        }
+        // 进程能耗影响排行（按 CPU 时间；只反映 CPU 占用，不是瓦数）+ 每行可一键加白
+        RefreshProcessTop();
+        RefreshStandbyText();
 
         // 近 7 天
         var h = new StringBuilder();
@@ -333,6 +349,97 @@ public sealed partial class MainWindow : Window
             h.AppendLine($"{kv.Key}  离电 {Dur(d.BatterySec),6}  耗电 {d.MWh,6:0} mWh  节流 {Dur(d.ThrottledSec),6}  约省 {est}");
         }
         EnergyHistoryText.Text = h.Length > 0 ? h.ToString().TrimEnd() : "（暂无记录）";
+    }
+
+    private void RefreshProcessTop()
+    {
+        var top = _ctl.ProcessEnergy.Top(6);
+        ProcessTopPanel.Children.Clear();
+        Style? secondary = Application.Current.Resources.TryGetValue("SecondaryText", out var st) ? st as Style : null;
+        if (top.Count == 0)
+        {
+            ProcessTopPanel.Children.Add(new TextBlock { Text = "（启动 10 秒后开始统计）", Style = secondary });
+            return;
+        }
+        var throttledSet = new HashSet<string>(_ctl.Engine.ThrottledSnapshot().Select(x => $"{x.Pid}:{x.Name}"));
+        foreach (var row in top)
+        {
+            var g = new Grid { ColumnSpacing = 8 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            string mark = throttledSet.Contains($"{row.Pid}:{row.Name}") ? "  已节流" : "";
+            g.Children.Add(new TextBlock
+            {
+                Text = $"{row.Name,-22} cpu {row.CpuMs / 1000.0,5:0.0}s  全机平均 {row.AvgCpuPct,4:0.0}%{mark}",
+                FontFamily = new FontFamily("Consolas"),
+                Style = secondary,
+                TextWrapping = TextWrapping.NoWrap,
+            });
+            string exe = row.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? row.Name : row.Name + ".exe";
+            var btn = new HyperlinkButton { Content = "加入白名单", Padding = new Thickness(6, 2, 6, 2), FontSize = 12, Tag = exe };
+            btn.Click += OnTopWhitelistClick;
+            Grid.SetColumn(btn, 1);
+            g.Children.Add(btn);
+            ProcessTopPanel.Children.Add(g);
+        }
+    }
+
+    private void OnTopWhitelistClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is string exe) AppendNames(true, new[] { exe });
+    }
+
+    private void RefreshStandbyText()
+    {
+        if (!_standbyAsked)
+        {
+            _standbyAsked = true;
+            EnergyStandbyText.Text = "正在读取睡眠状态与唤醒信息…";
+            _ = Task.Run(() =>
+            {
+                var info = StandbyDiag.Read();
+                DispatcherQueue.TryEnqueue(() => { _standby = info; RefreshStandbyText(); });
+            });
+            return;
+        }
+        var s = _standby;
+        if (s == null) return;
+        if (!s.Ok) { EnergyStandbyText.Text = "读取失败（powercfg 不可用）。"; return; }
+        var sb = new StringBuilder();
+        sb.Append("睡眠状态：");
+        sb.Append(s.ModernStandby ? "新式待机（S0 低功耗空闲，合盖仍可能联网和后台活动）" : s.S3Supported ? "S3 睡眠" : "未知");
+        sb.Append($" · 休眠{(s.HibernateSupported || SysPower.HibernateEnabled() ? "可用" : "未启用")}");
+        sb.Append(" · 上次唤醒：");
+        sb.Append(s.LastWakeCount < 0 ? "未知" : s.LastWakeCount == 0 ? "无记录" : $"{s.LastWakeCount} 次" + (s.LastWakeSource.Length > 0 ? $"（{s.LastWakeSource}）" : ""));
+        sb.Append('\n');
+        sb.Append("可唤醒设备：" + (s.WakeArmed.Count == 0 ? "无" : string.Join("、", s.WakeArmed.Take(4))) + (s.WakeArmed.Count > 4 ? $" 等 {s.WakeArmed.Count} 个" : ""));
+        if (s.ModernStandby)
+            sb.Append("。新式待机下合盖耗电的大头是网络与后台唤醒；建议启用休眠并设离电自动休眠，或点「待机报告」看是谁在唤醒。");
+        EnergyStandbyText.Text = sb.ToString();
+    }
+
+    private async void OnSleepStudyClick(object sender, RoutedEventArgs e)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"energystar-standby-{DateTime.Now:yyyyMMdd-HHmmss}.html");
+        StandbyReportButton.IsEnabled = false;
+        AbStatusText.Text = "正在请求管理员权限生成待机报告…";
+        try
+        {
+            bool ok = await Task.Run(() => SysPower.RunElevated($"powercfg /sleepstudy /output \"{path}\""));
+            if (ok && File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                AbStatusText.Text = "待机报告已生成并在浏览器中打开：" + path;
+                Log.Info("sleepstudy report: " + path);
+            }
+            else AbStatusText.Text = "未生成待机报告（取消了管理员授权，或此设备/系统不支持 sleepstudy）。";
+        }
+        finally { StandbyReportButton.IsEnabled = true; }
+    }
+
+    private void OnBatterySettingsClick(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:batterysaver") { UseShellExecute = true }); } catch { }
     }
 
     private void OnExportEnergyReportClick(object sender, RoutedEventArgs e)
@@ -370,13 +477,16 @@ public sealed partial class MainWindow : Window
             : "- 本次电池会话：暂无离电记录");
         sb.AppendLine($"- 今日：离电 {Dur(today.BatterySec)} · 耗电 {today.MWh:0} mWh · 节流覆盖 {Dur(today.ThrottledSec)}");
         double saved = book.EstimateSavedMWh(DateTime.Now);
-        if (ab != null && ab.Reliable && ab.DeltaPct > 0 && saved > 0)
-            sb.AppendLine($"- 今日约省：{saved:0} mWh ≈ {EnergyBook.SavedMinutes(saved, ab.AvgOnW):0.#} 分钟续航（按 {ab.Time} 对照实测 −{ab.DeltaPct:0.#}% 推算）");
+        double pct = book.EffectiveDeltaPct;
+        if (ab != null && pct > 0 && saved > 0)
+            sb.AppendLine($"- 今日约省：{saved:0} mWh ≈ {EnergyBook.SavedMinutes(saved, ab.AvgOnW):0.#} 分钟续航（按 {book.ReliableAbCount} 次可信对照实测的中位数 −{pct:0.#}% 推算）");
         else sb.AppendLine("- 今日约省：—（无可靠对照实测）");
         sb.AppendLine();
         sb.AppendLine("## A/B 对照实测");
         sb.AppendLine(ab == null ? "还没有结果"
-            : $"- {ab.Time}：节能生效 {ab.AvgOnW:0.0} W vs 全部暂停 {ab.AvgOffW:0.0} W → Δ{ab.DeltaW:0.0} W（{ab.DeltaPct:0.#}%）· 标准误 ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}");
+            : $"- 最近一次 {ab.Time}：节能生效 {ab.AvgOnW:0.0} W vs 全部暂停 {ab.AvgOffW:0.0} W → Δ{ab.DeltaW:0.0} W（{ab.DeltaPct:0.#}%）· 标准误 ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}");
+        if (book.AbHistory.Count > 0)
+            sb.AppendLine("- 历史：" + string.Join("，", book.AbHistory.Select(a => $"{a.Time} {a.DeltaPct:0.#}%{(a.Reliable ? "" : "（不可信）")}")));
         sb.AppendLine();
         var health = _ctl.BatteryInfo;
         sb.AppendLine("## 电池健康");
@@ -412,6 +522,23 @@ public sealed partial class MainWindow : Window
 
     private void OnPauseClick(object sender, RoutedEventArgs e) => _ctl.TogglePause();
 
+    private void OnSkipVersionClick(object sender, RoutedEventArgs e)
+    {
+        if (_updateInfo == null) return;
+        if (SkipVersionBox.IsChecked == true)
+        {
+            _ctl.Settings.SkippedVersion = _updateInfo.Latest;
+            ShowInfo($"已跳过 v{_updateInfo.Latest}：自动检查不再提示（手动点「检查更新」仍可查看）");
+        }
+        else
+        {
+            if (string.Equals(_ctl.Settings.SkippedVersion, _updateInfo.Latest, StringComparison.OrdinalIgnoreCase))
+                _ctl.Settings.SkippedVersion = "";
+            ShowInfo("已取消跳过该版本");
+        }
+        _ctl.Settings.Save();
+    }
+
     private void OnOnBatteryToggled(object sender, RoutedEventArgs e)
     {
         if (_updating || !_built) return;
@@ -435,6 +562,25 @@ public sealed partial class MainWindow : Window
         if (_updating || !_built) return;
         int idx = RefreshCombo.SelectedIndex;
         if (idx >= 0 && idx < RefreshChoices.Length) _ctl.SetBatteryRefreshRate(RefreshChoices[idx]);
+    }
+
+    private bool MatchesProcFilter(ProcRow r)
+        => _procFilter.Length == 0 || r.Name.Contains(_procFilter, StringComparison.OrdinalIgnoreCase);
+
+    private void OnProcSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_built) return;
+        _procFilter = (ProcSearch.Text ?? "").Trim().ToLowerInvariant();
+        _rowsSig = null; // 强制重建筛选后的列表
+        RefreshState();
+    }
+
+    private void OnInternalOnlyClick(object sender, RoutedEventArgs e)
+    {
+        if (!_built) return;
+        bool on = InternalOnlyCheck.IsChecked == true;
+        _ctl.SetInternalOnly(on);
+        ShowInfo(on ? "离电降刷新率只作用于内屏，外接显示器保持原刷新率" : "离电时所有显示器一起降刷新率");
     }
 
     private void OnOnAutoCheckToggled(object sender, RoutedEventArgs e)
@@ -495,13 +641,18 @@ public sealed partial class MainWindow : Window
 
     private async void OnSaveRulesClick(object sender, RoutedEventArgs e)
     {
+        var newWhite = Settings.ParseRules(WhitelistBox.Text);
         var newBlack = Settings.ParseRules(BlacklistBox.Text);
         if (!newBlack.SequenceEqual(_ctl.Settings.Blacklist) && newBlack.Count > 0)
         {
             if (!await ConfirmBlacklistAsync(newBlack)) return;
         }
         _ctl.SaveRules(WhitelistBox.Text, BlacklistBox.Text);
-        ShowInfo($"规则已保存并应用（白名单 +{_ctl.Settings.ExtraWhitelist.Count}，黑名单 {_ctl.Settings.Blacklist.Count}）");
+        var conflicts = Settings.FindConflicts(newWhite, newBlack);
+        if (conflicts.Count > 0)
+            ShowInfo($"规则已保存并应用；注意冲突（黑名单优先，白名单里这 {conflicts.Count} 条不会生效）：{string.Join("、", conflicts.Take(8))}" + (conflicts.Count > 8 ? " …" : ""), InfoBarSeverity.Warning);
+        else
+            ShowInfo($"规则已保存并应用（白名单 +{_ctl.Settings.ExtraWhitelist.Count}，黑名单 {_ctl.Settings.Blacklist.Count}）");
     }
 
     private async void OnAddRecommendedClick(object sender, RoutedEventArgs e)
@@ -549,7 +700,116 @@ public sealed partial class MainWindow : Window
         }
         box.Text = string.Join(Environment.NewLine, lines);
         _ctl.SaveRules(WhitelistBox.Text, BlacklistBox.Text);
-        ShowInfo($"已添加到{target}并立即生效：{string.Join("、", added)}");
+        var cf = Settings.FindConflicts(Settings.ParseRules(WhitelistBox.Text), Settings.ParseRules(BlacklistBox.Text));
+        if (cf.Count > 0)
+            ShowInfo($"已添加到{target}并立即生效：{string.Join("、", added)}；注意冲突（黑名单优先，白名单里这 {cf.Count} 条不会生效）：{string.Join("、", cf.Take(8))}", InfoBarSeverity.Warning);
+        else
+            ShowInfo($"已添加到{target}并立即生效：{string.Join("、", added)}");
+    }
+
+    // --- 配置导入 / 导出 ---
+
+    private async void OnExportConfigClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = $"EnergyStarNext-config-{DateTime.Now:yyyyMMdd}",
+            };
+            picker.FileTypeChoices.Add("JSON 配置", new List<string> { ".json" });
+            InitializeWithWindow.Initialize(picker, _hwnd);
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+            // 导出前把文本框里的最新白/黑名单也算进去（尚未点保存的编辑也能带走）
+            var cur = Settings.ParseJson(_ctl.Settings.ToJson()) ?? _ctl.Settings;
+            cur.ExtraWhitelist = Settings.ParseRules(WhitelistBox.Text);
+            cur.Blacklist = Settings.ParseRules(BlacklistBox.Text);
+            File.WriteAllText(file.Path, cur.ToJson(), new UTF8Encoding(false));
+            Log.Info("config exported: " + file.Path);
+            ShowInfo("配置已导出：" + Path.GetFileName(file.Path));
+        }
+        catch (Exception ex)
+        {
+            Log.Info("export config failed: " + ex.Message);
+            ShowInfo("导出配置失败：" + ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void OnImportConfigClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add(".json");
+            InitializeWithWindow.Initialize(picker, _hwnd);
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            var parsed = Settings.ParseJson(File.ReadAllText(file.Path));
+            if (parsed == null) { ShowInfo("导入失败：不是有效的 EnergyStar Next 配置文件（JSON 解析失败）", InfoBarSeverity.Error); return; }
+            _ctl.ImportSettings(parsed);
+            LoadRulesIntoBoxes();
+            RefreshState();
+            var cf = Settings.FindConflicts(_ctl.Settings.ExtraWhitelist, _ctl.Settings.Blacklist);
+            Log.Info("config imported: " + file.Path);
+            if (cf.Count > 0)
+                ShowInfo($"已导入配置（白名单 +{_ctl.Settings.ExtraWhitelist.Count}，黑名单 {_ctl.Settings.Blacklist.Count}）；注意有 {cf.Count} 条规则同时在白/黑名单里（黑名单优先）", InfoBarSeverity.Warning);
+            else
+                ShowInfo($"已导入配置（白名单 +{_ctl.Settings.ExtraWhitelist.Count}，黑名单 {_ctl.Settings.Blacklist.Count}）");
+        }
+        catch (Exception ex)
+        {
+            Log.Info("import config failed: " + ex.Message);
+            ShowInfo("导入配置失败：" + ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    // --- 关于与帮助 ---
+
+    private void OnAboutClick(object sender, RoutedEventArgs e) => _ = ShowAboutAsync();
+
+    internal void ShowAboutFromTray()
+    {
+        ShowFromTray();
+        _ = ShowAboutAsync();
+    }
+
+    internal async Task ShowAboutAsync()
+    {
+        try
+        {
+            AboutDialog.XamlRoot = Root.XamlRoot;
+            await AboutDialog.ShowAsync();
+        }
+        catch (Exception ex) { Log.Info("about dialog failed: " + ex.Message); }
+    }
+
+    private void OnOpenRepoClick(object sender, RoutedEventArgs e) => OpenUrl("https://github.com/choksta/EnergyStarNext");
+    private void OnOpenReleasesClick(object sender, RoutedEventArgs e) => OpenUrl(Updater.ReleasesPage);
+
+    private static void OpenUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+    }
+
+    private async void OnShowOnboardingAgainClick(object sender, RoutedEventArgs e)
+    {
+        AboutDialog.Hide();
+        await Task.Delay(200); // 等 About 关闭动画收尾，WinUI 同时只能开一个 ContentDialog
+        await ShowOnboardingAsync(force: true);
+        await ShowAboutAsync();
+    }
+
+    private void OnOpenConfigFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EnergyStarNext");
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) { Log.Info("open config folder failed: " + ex.Message); }
     }
 
     // --- 选择添加进程 / exe ---
@@ -755,7 +1015,8 @@ public sealed partial class MainWindow : Window
                 if (!silent) ShowInfo("检查更新失败：" + r.Error, InfoBarSeverity.Error);
                 return;
             }
-            if (r.HasUpdate)
+            // 静默检查时尊重「跳过此版本」；手动检查始终弹出（用户主动点的）
+            if (Updater.ShouldOffer(r.HasUpdate, r.Latest, silent ? _ctl.Settings.SkippedVersion : ""))
             {
                 CheckUpdateButton.Content = $"有新版本 v{r.Latest}";
                 if (silent)
@@ -804,6 +1065,7 @@ public sealed partial class MainWindow : Window
             r.AssetUrl.Length > 0 ? $"安装包 {r.AssetName}（{sizeTxt}）" : "未找到安装包资产，可前往发布页下载",
         }.Where(s => s.Length > 0));
         UpdateNotes.Text = r.Notes.Length > 0 ? MarkdownLite.ToPlainText(r.Notes) : "（这个版本没有填写更新说明）";
+        SkipVersionBox.IsChecked = string.Equals(_ctl.Settings.SkippedVersion, r.Latest, StringComparison.OrdinalIgnoreCase);
         UpdateHint.Text = "升级会保留现有配置与白/黑名单；安装程序会先让当前实例优雅退出（还原节流与刷新率）再覆盖安装。";
         UpdateProgress.Visibility = Visibility.Collapsed;
         UpdateProgress.IsIndeterminate = false;

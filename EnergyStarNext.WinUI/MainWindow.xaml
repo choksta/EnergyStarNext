@@ -37,7 +37,7 @@
                     </Grid>
                 </Border>
 
-                <Grid ColumnDefinitions="380,*" ColumnSpacing="16" Height="416">
+                <Grid ColumnDefinitions="380,*" ColumnSpacing="16" Height="444">
                     <Border Style="{StaticResource CardStyle}">
                         <StackPanel Spacing="8">
                             <TextBlock Text="节能开关" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,0,2" />
@@ -65,6 +65,8 @@
                                         <ComboBox x:Name="RefreshCombo" MinWidth="124" SelectionChanged="OnRefreshRateChanged" AutomationProperties.Name="离电目标刷新率" />
                                         <TextBlock Text="，插电还原" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" />
                                     </StackPanel>
+                                    <CheckBox x:Name="InternalOnlyCheck" Content="仅降内屏（外接显示器保持原刷新率）" FontSize="12" MinWidth="0"
+                                              Padding="0,2,0,0" Click="OnInternalOnlyClick" AutomationProperties.Name="仅降内屏刷新率" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="RefreshSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent=""
                                               VerticalAlignment="Center" Toggled="OnRefreshToggled" AutomationProperties.Name="离电自动降刷新率" />
@@ -104,9 +106,11 @@
                     </Border>
 
                     <Border Grid.Column="1" Style="{StaticResource CardStyle}">
-                        <Grid RowDefinitions="Auto,*" RowSpacing="10">
+                        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
                             <TextBlock x:Name="CountText" Text="被节流的后台进程（0）" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <ListView x:Name="ProcessList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False"
+                            <TextBox x:Name="ProcSearch" Grid.Row="1" PlaceholderText="搜索被节流进程（名称）" TextChanged="OnProcSearchChanged"
+                                     AutomationProperties.Name="搜索被节流进程" />
+                            <ListView x:Name="ProcessList" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False"
                                       ScrollViewer.VerticalScrollBarVisibility="Auto">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="local:ProcRow">
@@ -118,7 +122,7 @@
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
                             </ListView>
-                            <TextBlock x:Name="EmptyText" Grid.Row="1" Text="当前没有后台进程被节流" Style="{StaticResource SecondaryText}"
+                            <TextBlock x:Name="EmptyText" Grid.Row="2" Text="当前没有后台进程被节流" Style="{StaticResource SecondaryText}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
                         </Grid>
                     </Border>
@@ -158,7 +162,11 @@
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                             <InfoBar x:Name="RuleInfo" IsOpen="False" Severity="Success" IsClosable="False" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <HyperlinkButton Content="导入…" Click="OnImportConfigClick" Padding="6,4"
+                                                 ToolTipService.ToolTip="从之前导出的 JSON 文件导入配置（开关、刷新率档位与白/黑名单）" />
+                                <HyperlinkButton Content="导出…" Click="OnExportConfigClick" Padding="6,4"
+                                                 ToolTipService.ToolTip="把当前配置导出为 JSON 文件，便于备份或换机迁移" />
                                 <HyperlinkButton Content="补齐推荐白名单" Click="OnAddRecommendedClick" Padding="6,4"
                                                  ToolTipService.ToolTip="一键加入录屏、音乐播放器、会议软件等容易被误压的程序" />
                                 <Button x:Name="SaveButton" Content="保存并应用规则" Style="{StaticResource AccentButtonStyle}" Click="OnSaveRulesClick" />
@@ -171,6 +179,8 @@
                     <TextBlock x:Name="FooterText" Text="EnergyStar Next" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" />
                     <HyperlinkButton x:Name="CheckUpdateButton" Content="检查更新" Click="OnCheckUpdateClick" Padding="6,2" VerticalAlignment="Center"
                                      ToolTipService.ToolTip="向 GitHub 查询最新版本（只访问 api.github.com，不携带任何设备信息）" />
+                    <HyperlinkButton Content="关于与帮助" Click="OnAboutClick" Padding="6,2" VerticalAlignment="Center"
+                                     ToolTipService.ToolTip="版本、开源许可、重新查看首次引导" />
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
@@ -222,18 +232,27 @@
                     <TextBlock x:Name="EnergyHealthText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
                     <TextBlock x:Name="EnergySavedText" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock x:Name="AbResultText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
+                    <TextBlock x:Name="AbHistoryText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="AbButton" Content="测一测（约 6 分钟）" Click="OnAbTestClick" />
                         <Button x:Name="EnergyExportButton" Content="导出报告…" Click="OnExportEnergyReportClick"
                                 ToolTipService.ToolTip="把本次会话、电池健康、进程能耗排行与近 7 天账本导出为 Markdown 文件" />
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="StandbyReportButton" Content="待机报告（需管理员）…" Click="OnSleepStudyClick"
+                                ToolTipService.ToolTip="按需提权生成 Windows 的 Modern Standby 待机诊断报告（powercfg /sleepstudy），并在浏览器中打开" />
+                        <Button x:Name="BatterySettingsButton" Content="电池与电源设置…" Click="OnBatterySettingsClick"
+                                ToolTipService.ToolTip="打开 Windows 的电池设置（节电模式等；充电上限通常在厂商控制中心里）" />
+                    </StackPanel>
                     <TextBlock x:Name="AbStatusText" VerticalAlignment="Center" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
-                    <TextBlock Text="本次运行 · 进程能耗影响（按 CPU 时间，Top 6）" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock x:Name="ProcessTopText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" />
+                    <TextBlock Text="本次运行 · 进程能耗影响（按 CPU 时间，Top 6；可一键加白）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <StackPanel x:Name="ProcessTopPanel" Spacing="2" />
+                    <TextBlock Text="待机诊断（无需管理员）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="EnergyStandbyText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
                     <TextBlock Text="近 7 天（全部记录在本机）" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock x:Name="EnergyHistoryText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" />
                     <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="12"
-                               Text="口径：耗电来自电池固件读数（root\WMI BatteryStatus 的放电功率），每 5 秒采样积分，误差几个百分点；「约省」= 当日耗电 × 最近一次可靠对照实测的差值比例，没有可靠实测就不推算。对照实测=同一台机、离电下「节能生效」与「全部暂停」各 3 分钟的平均放电功率之差，受后台负载影响，仅供参考。进程能耗影响按各进程 CPU 时间相对整机（全部核心）折算，只反映 CPU 占用，不是瓦数；电池健康读自 powercfg 电池报告。" />
+                               Text="口径：耗电来自电池固件读数（root\WMI BatteryStatus 的放电功率），每 5 秒采样积分，误差几个百分点；「约省」= 当日耗电 × 可信对照实测差值比例的中位数，没有可靠实测就不推算。对照实测=同一台机、离电下「节能生效」与「全部暂停」各 3 分钟的平均放电功率之差，受后台负载影响；多测几次取中位数更稳。进程能耗影响按各进程 CPU 时间相对整机（全部核心）折算，只反映 CPU 占用，不是瓦数；电池健康读自 powercfg 电池报告。待机状态来自 powercfg /a、/lastwake、/devicequery wake_armed；完整待机报告（sleepstudy）需管理员权限，按需生成。" />
                 </StackPanel>
             </ScrollViewer>
         </ContentDialog>
@@ -243,6 +262,7 @@
             <StackPanel Spacing="10" MinWidth="460" MaxWidth="560">
                 <TextBlock x:Name="UpdateHeadline" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                 <TextBlock x:Name="UpdateMeta" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+                <CheckBox x:Name="SkipVersionBox" Content="跳过此版本（自动检查不再提示；手动检查仍会弹出）" MinWidth="0" Click="OnSkipVersionClick" />
                 <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
                     <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" LineHeight="20" />
                 </ScrollViewer>
@@ -271,6 +291,32 @@
                     <TextBlock TextWrapping="Wrap" Style="{StaticResource SecondaryText}">关闭窗口只是隐藏到托盘（任务栏右下角 ^ 折叠区里）；左键点托盘图标重新打开，右键菜单里可以退出。</TextBlock>
                 </StackPanel>
             </StackPanel>
+        </ContentDialog>
+
+        <ContentDialog x:Name="AboutDialog" Title="关于与帮助" CloseButtonText="关闭" DefaultButton="Close">
+            <ScrollViewer MaxHeight="560" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="10" MinWidth="460" MaxWidth="540">
+                    <TextBlock x:Name="AboutVersionText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock TextWrapping="Wrap" Style="{StaticResource SecondaryText}">只在使用电池时，把没人看的后台进程压到低优先级（EcoQoS + 空闲优先级 + 忽略定时器精度），并在离电时把刷新率降到设定档位；前台、有可见窗口、最近用过和正在放音频的程序不受影响。零遥测：平时不联网，只有「检查更新」/下载安装包时访问 GitHub。</TextBlock>
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <HyperlinkButton Content="GitHub 仓库" Click="OnOpenRepoClick" Padding="4,2" />
+                        <HyperlinkButton Content="Releases / 更新日志" Click="OnOpenReleasesClick" Padding="4,2" />
+                    </StackPanel>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="常见问题" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource SecondaryText}" FontSize="12">· 关窗只是隐藏到托盘：左键托盘图标重新打开，右键菜单可暂停、临时暂停或退出。</TextBlock>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource SecondaryText}" FontSize="12">· 被压的程序在暂停 / 退出 / 插电时会自动还原；被强杀时下次启动也会按记录还原并提示。</TextBlock>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource SecondaryText}" FontSize="12">· 安装包未签名：SmartScreen 提示「未知发布者」时点「更多信息 → 仍要运行」。</TextBlock>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource SecondaryText}" FontSize="12">· 升级安装前会自动让正在运行的实例优雅退出（还原节流与刷新率），配置与规则保留。</TextBlock>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource SecondaryText}" FontSize="12">· 配置与日志都在本机：%APPDATA%\EnergyStarNext\config.json 与 %LOCALAPPDATA%\EnergyStarNext\。</TextBlock>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="重看首次引导" Click="OnShowOnboardingAgainClick" />
+                        <Button Content="打开配置文件夹" Click="OnOpenConfigFolderClick" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource SecondaryText}" FontSize="12" TextWrapping="Wrap" Text="基于 EnergyStarX（JasonWei512）与 EnergyStar（imbushuo）的思路重写，以 GPL-3.0 许可开源；只使用公开 Win32 API，不注入、不改驱动、不碰电源策略。" />
+                </StackPanel>
+            </ScrollViewer>
         </ContentDialog>
     </Grid>
 </Window>

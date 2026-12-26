@@ -34,10 +34,13 @@ internal sealed class EnergyBook
 {
     private const int KeepDays = 14;
 
+    private const int KeepAbHistory = 12;
+
     private sealed class Store
     {
         public Dictionary<string, DayEnergy> Days { get; set; } = new();
         public AbTestResult? LastAbTest { get; set; }
+        public List<AbTestResult> AbHistory { get; set; } = new();
     }
 
     private readonly string _path;
@@ -59,6 +62,36 @@ internal sealed class EnergyBook
     public double SessionSec => _sessionSec;
 
     public AbTestResult? LastAbTest => _store.LastAbTest;
+
+    /// <summary>最近的 A/B 实测历史（新→旧，最多 12 次）。</summary>
+    public IReadOnlyList<AbTestResult> AbHistory => _store.AbHistory;
+
+    /// <summary>可信（Reliable 且 DeltaPct&gt;0）的实测次数。</summary>
+    public int ReliableAbCount => _store.AbHistory.Count(a => a.Reliable && a.DeltaPct > 0);
+
+    /// <summary>
+    /// 用来推算「今日约省」的差值比例：取历史里所有可信实测 Δ% 的中位数（单次波动大，多次取中位数更稳）。
+    /// 没有可信历史时退回旧逻辑：仅当 LastAbTest 可信才用它；否则 0。
+    /// </summary>
+    public double EffectiveDeltaPct
+    {
+        get
+        {
+            var vals = _store.AbHistory.Where(a => a.Reliable && a.DeltaPct > 0).Select(a => a.DeltaPct).ToList();
+            if (vals.Count > 0) return Median(vals);
+            var a = _store.LastAbTest;
+            return a != null && a.Reliable && a.DeltaPct > 0 ? a.DeltaPct : 0;
+        }
+    }
+
+    /// <summary>中位数（偶数个取中间两数平均）；空集返回 0。纯函数，可自检。</summary>
+    public static double Median(IEnumerable<double> values)
+    {
+        var v = values.Where(x => !double.IsNaN(x)).OrderBy(x => x).ToList();
+        if (v.Count == 0) return 0;
+        int m = v.Count / 2;
+        return v.Count % 2 == 1 ? v[m] : (v[m - 1] + v[m]) / 2.0;
+    }
 
     public DayEnergy Today => Day(DateTime.Now);
     public DayEnergy DayOf(DateTime t) => Day(t);
@@ -99,6 +132,8 @@ internal sealed class EnergyBook
     public void SaveAbTest(AbTestResult r)
     {
         _store.LastAbTest = r;
+        _store.AbHistory.Insert(0, r);
+        if (_store.AbHistory.Count > KeepAbHistory) _store.AbHistory.RemoveRange(KeepAbHistory, _store.AbHistory.Count - KeepAbHistory);
         Save();
     }
 
@@ -111,12 +146,12 @@ internal sealed class EnergyBook
             .ToList();
     }
 
-    /// <summary>按最近一次可靠的 A/B 实测比例，推算某天已耗电里大约省了多少 mWh；没有可靠实测返回 0。</summary>
+    /// <summary>按可信 A/B 实测比例的中位数，推算某天已耗电里大约省了多少 mWh；没有可信实测返回 0。</summary>
     public double EstimateSavedMWh(DateTime day)
     {
-        var a = _store.LastAbTest;
-        if (a == null || !a.Reliable || a.DeltaPct <= 0) return 0;
-        return Day(day).MWh * a.DeltaPct / 100.0;
+        double pct = EffectiveDeltaPct;
+        if (pct <= 0) return 0;
+        return Day(day).MWh * pct / 100.0;
     }
 
     /// <summary>把 mWh 折算成“多撑几分钟续航”（用参考功率 W）。</summary>
@@ -171,6 +206,9 @@ internal sealed class EnergyBook
             if (s == null) return;
             _store.Days = s.Days ?? new();
             _store.LastAbTest = s.LastAbTest;
+            _store.AbHistory = s.AbHistory ?? new();
+            // 旧账本没有历史：把 LastAbTest 补进历史，保证中位数口径一致
+            if (_store.AbHistory.Count == 0 && _store.LastAbTest != null) _store.AbHistory.Add(_store.LastAbTest);
             // 旧记录没有 SeW（早期按“差值 > 标准差之和”判的）：用 std 和样本数反推标准误重判一次
             var a = _store.LastAbTest;
             if (a != null && a.SeW <= 0 && a.NoiseW > 0 && a.SamplesOn > 0 && a.SamplesOff > 0)

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace EnergyStarNext;
 
@@ -199,6 +200,60 @@ internal static class Tests
         Check(Math.Abs(bh.WearPct - 5.62) < 0.1, "battery health: wear percent");
         var bhNone = BatteryHealth.ParseHtml("<td><span class=\"label\">CYCLE COUNT</span></td><td> - </td>");
         Check(!bhNone.Ok && bhNone.Cycles == null, "battery health: missing values handled");
+
+        // 5f. v0.13：规则冲突 / 跳过版本 / A-B 中位数 / 待机诊断解析 / 内屏判定
+        var conflicts = Settings.FindConflicts(new[] { "a.exe", "b.exe", "a.exe" }, new[] { "b.exe", "c.exe" });
+        Check(conflicts.Count == 1 && conflicts[0] == "b.exe", "settings: whitelist/blacklist conflict detected");
+        Check(Settings.FindConflicts(new[] { "a.exe" }, Array.Empty<string>()).Count == 0, "settings: no conflict when disjoint");
+        Check(Updater.ShouldOffer(true, "0.13.0", "0.12.1") && !Updater.ShouldOffer(true, "0.13.0", "0.13.0") && !Updater.ShouldOffer(false, "0.13.0", ""),
+            "updater: skipped version is not offered again");
+
+        string tmpBook2 = Path.Combine(Path.GetTempPath(), $"esn-energy-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            Check(Math.Abs(EnergyBook.Median(new double[] { 1, 3, 2 }) - 2) < 1e-9 && Math.Abs(EnergyBook.Median(new double[] { 4, 1, 3, 2 }) - 2.5) < 1e-9
+                  && EnergyBook.Median(Array.Empty<double>()) == 0, "energy: median odd/even/empty");
+            var book2 = new EnergyBook(tmpBook2);
+            var tb = new DateTime(2026, 12, 27, 10, 0, 0);
+            book2.Tick(10000, 10, true, true, tb);
+            book2.SaveAbTest(new AbTestResult { DeltaPct = 10, Reliable = true, DeltaW = 2 });
+            book2.SaveAbTest(new AbTestResult { DeltaPct = 30, Reliable = true, DeltaW = 6 });
+            book2.SaveAbTest(new AbTestResult { DeltaPct = 50, Reliable = false, DeltaW = 1 });
+            Check(Math.Abs(book2.EffectiveDeltaPct - 20) < 1e-9 && book2.ReliableAbCount == 2, "energy: effective delta is median of reliable tests");
+            Check(Math.Abs(book2.EstimateSavedMWh(tb) - book2.DayOf(tb).MWh * 0.20) < 1e-6, "energy: saved estimate uses median");
+            Check(book2.LastAbTest != null && book2.AbHistory.Count == 3 && book2.AbHistory[0].DeltaPct == 50, "energy: ab history newest first");
+            var book2r = new EnergyBook(tmpBook2);
+            Check(book2r.AbHistory.Count == 3 && Math.Abs(book2r.EffectiveDeltaPct - 20) < 1e-9, "energy: ab history survives reload");
+        }
+        finally { try { File.Delete(tmpBook2); } catch { } }
+
+        var sd = new StandbyDiagInfo();
+        StandbyDiag.ParseSleepStates("此系统上有以下睡眠状态:\n    待机 (S0 低电量待机) 连接的网络\n\n此系统上没有以下睡眠状态:\n    待机 (S3)\n\t系统固件不支持此待机状态。\n    休眠\n", sd);
+        Check(sd.ModernStandby && !sd.S3Supported && !sd.HibernateSupported, "standby: only states in the available section count (zh)");
+        var sdEn = new StandbyDiagInfo();
+        StandbyDiag.ParseSleepStates("The following sleep states are available on this system:\n    Standby (S3)\n    Hibernate\n\nThe following sleep states are not available on this system:\n    Standby (S0 Low Power Idle) Network Connected\n", sdEn);
+        Check(sdEn.S3Supported && sdEn.HibernateSupported && !sdEn.ModernStandby, "standby: parses English output and excludes unavailable section");
+        var lw = new StandbyDiagInfo();
+        StandbyDiag.ParseLastWake("唤醒历史记录计数 - 0", lw);
+        Check(lw.LastWakeCount == 0 && lw.LastWakeSource == "", "standby: lastwake zero");
+        var lw2 = new StandbyDiagInfo();
+        StandbyDiag.ParseLastWake("Wake History Count - 2\nWake History [0]\n  Wake Source Count - 1\n  Wake Source [0]\n    Type: Fixed Feature Button\n", lw2);
+        Check(lw2.LastWakeCount == 2 && lw2.LastWakeSource == "Fixed Feature Button", "standby: lastwake count and type");
+
+        // powercfg 重定向输出按 OEM 代码页（中文 GBK）而不是 UTF-8：验证解码回退
+        byte[] gbk = { 0xB4, 0xFD, 0xBB, 0xFA, 0x20, 0x28, 0x53, 0x33, 0x29 }; // "待机 (S3)" 的 GBK 字节
+        Check(StandbyDiag.Decode(gbk) == "待机 (S3)", "standby: decodes OEM (GBK) console output");
+        Check(StandbyDiag.Decode(Encoding.UTF8.GetBytes("唤醒 (S0)")) == "唤醒 (S0)", "standby: decodes UTF-8 output");
+        Check(StandbyDiag.Decode(Encoding.Unicode.GetBytes("S3 休眠 test")) == "S3 休眠 test", "standby: decodes UTF-16LE output");
+
+        var jSettings = new Settings { ExtraWhitelist = { "x.exe" }, Blacklist = { "y.exe" }, SkippedVersion = "0.13.0", RefreshInternalOnly = true };
+        var jBack = Settings.ParseJson(jSettings.ToJson());
+        Check(jBack != null && jBack.ExtraWhitelist.Contains("x.exe") && jBack.Blacklist.Contains("y.exe") && jBack.SkippedVersion == "0.13.0" && jBack.RefreshInternalOnly
+              && Settings.ParseJson("not json") == null && Settings.ParseJson("") == null, "settings: json export/import round-trip and invalid input");
+
+        var ti = new Native.DISPLAYCONFIG_PATH_TARGET_INFO { outputTechnology = Native.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL };
+        var te = new Native.DISPLAYCONFIG_PATH_TARGET_INFO { outputTechnology = 5 };
+        Check(DisplayPower.IsInternalTarget(ti) && !DisplayPower.IsInternalTarget(te), "display: internal target detection (eDP vs HDMI)");
 
         // 6. 结构体与常量（Win32 契约）
         Check(Native.ProcessPowerThrottling == 4, "ProcessPowerThrottling == 4");

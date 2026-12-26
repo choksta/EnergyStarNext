@@ -56,6 +56,24 @@ internal static class SysPower
         catch { return false; }
     }
 
+    /// <summary>弹 UAC 运行一条命令（隐藏窗口），返回退出码是否为 0；用户取消 UAC 返回 false。</summary>
+    public static bool RunElevated(string command)
+    {
+        var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"{command}\"")
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        try
+        {
+            using var p = Process.Start(psi);
+            p?.WaitForExit();
+            return p?.ExitCode == 0;
+        }
+        catch (Win32Exception) { return false; }
+    }
+
     /// <summary>弹 UAC 运行：启用休眠 + 离电 15 分钟自动休眠。返回退出码，-2 表示用户取消 UAC。</summary>
     public static int RunPowerTune()
     {
