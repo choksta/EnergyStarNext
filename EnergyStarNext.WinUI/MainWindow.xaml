@@ -37,7 +37,7 @@
                     </Grid>
                 </Border>
 
-                <Grid ColumnDefinitions="380,*" ColumnSpacing="16" Height="386">
+                <Grid ColumnDefinitions="380,*" ColumnSpacing="16" Height="416">
                     <Border Style="{StaticResource CardStyle}">
                         <StackPanel Spacing="8">
                             <TextBlock Text="节能开关" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,0,2" />
@@ -84,6 +84,14 @@
                                 </StackPanel>
                                 <ToggleSwitch x:Name="AutoStartSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent=""
                                               VerticalAlignment="Center" Toggled="OnOnAutoStartToggled" AutomationProperties.Name="开机自动启动" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="自动检查更新" TextWrapping="Wrap" />
+                                    <TextBlock Text="启动 6 秒后静默查一次（24 小时最多一次）" Style="{StaticResource SecondaryText}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoCheckSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent=""
+                                              VerticalAlignment="Center" Toggled="OnOnAutoCheckToggled" AutomationProperties.Name="自动检查更新" />
                             </Grid>
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
                                 <Button Content="启用休眠" Click="OnHibernateClick"
@@ -208,19 +216,26 @@
         </ContentDialog>
 
         <ContentDialog x:Name="EnergyDialog" Title="能耗与节省" CloseButtonText="关闭" DefaultButton="Close">
-            <StackPanel Spacing="12" MinWidth="480" MaxWidth="580">
-                <TextBlock x:Name="EnergySessionText" TextWrapping="Wrap" LineHeight="22" />
-                <TextBlock x:Name="EnergySavedText" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <TextBlock x:Name="AbResultText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Button x:Name="AbButton" Content="测一测（约 6 分钟）" Click="OnAbTestClick" />
-                    <TextBlock x:Name="AbStatusText" VerticalAlignment="Center" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" MaxWidth="380" />
+            <ScrollViewer MaxHeight="620" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12" MinWidth="480" MaxWidth="580">
+                    <TextBlock x:Name="EnergySessionText" TextWrapping="Wrap" LineHeight="22" />
+                    <TextBlock x:Name="EnergyHealthText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
+                    <TextBlock x:Name="EnergySavedText" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="AbResultText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="AbButton" Content="测一测（约 6 分钟）" Click="OnAbTestClick" />
+                        <Button x:Name="EnergyExportButton" Content="导出报告…" Click="OnExportEnergyReportClick"
+                                ToolTipService.ToolTip="把本次会话、电池健康、进程能耗排行与近 7 天账本导出为 Markdown 文件" />
+                    </StackPanel>
+                    <TextBlock x:Name="AbStatusText" VerticalAlignment="Center" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+                    <TextBlock Text="本次运行 · 进程能耗影响（按 CPU 时间，Top 6）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="ProcessTopText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" />
+                    <TextBlock Text="近 7 天（全部记录在本机）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="EnergyHistoryText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" />
+                    <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="12"
+                               Text="口径：耗电来自电池固件读数（root\WMI BatteryStatus 的放电功率），每 5 秒采样积分，误差几个百分点；「约省」= 当日耗电 × 最近一次可靠对照实测的差值比例，没有可靠实测就不推算。对照实测=同一台机、离电下「节能生效」与「全部暂停」各 3 分钟的平均放电功率之差，受后台负载影响，仅供参考。进程能耗影响按各进程 CPU 时间相对整机（全部核心）折算，只反映 CPU 占用，不是瓦数；电池健康读自 powercfg 电池报告。" />
                 </StackPanel>
-                <TextBlock Text="近 7 天（全部记录在本机）" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <TextBlock x:Name="EnergyHistoryText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" />
-                <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="12"
-                           Text="口径：耗电来自电池固件读数（root\WMI BatteryStatus 的放电功率），每 5 秒采样积分，误差几个百分点；「约省」= 当日耗电 × 最近一次可靠对照实测的差值比例，没有可靠实测就不推算。对照实测=同一台机、离电下「节能生效」与「全部暂停」各 3 分钟的平均放电功率之差，受后台负载影响，仅供参考。" />
-            </StackPanel>
+            </ScrollViewer>
         </ContentDialog>
 
         <ContentDialog x:Name="UpdateDialog" Title="检查更新" CloseButtonText="关闭" DefaultButton="Primary" SecondaryButtonText="打开发布页"

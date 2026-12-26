@@ -245,13 +245,8 @@ internal sealed class DisplayPower
 
     private void Persist()
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
-            var st = new State { Displays = _saved.ToList(), W = _legacyW, H = _legacyH, Bpp = _legacyBpp, Freq = _legacyFreq };
-            File.WriteAllText(StatePath, JsonSerializer.Serialize(st));
-        }
-        catch { }
+        var st = new State { Displays = _saved.ToList(), W = _legacyW, H = _legacyH, Bpp = _legacyBpp, Freq = _legacyFreq };
+        Storage.WriteAtomic(StatePath, JsonSerializer.Serialize(st));
     }
 
     // ---------- 老 GDI 实现（只主屏，作为回退与旧状态兼容） ----------

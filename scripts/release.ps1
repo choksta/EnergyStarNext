@@ -41,6 +41,12 @@ if (Test-Path $iss) {
     $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
     if (Test-Path $iscc) {
         & $iscc $iss | Out-Null
-        if ($LASTEXITCODE -eq 0) { Write-Host "OK  $(Join-Path $rel "EnergyStarNext-Setup-$ver.exe")" } else { Write-Host "WARN: ISCC failed ($LASTEXITCODE)" }
+        if ($LASTEXITCODE -eq 0) {
+            $setupPath = Join-Path $rel "EnergyStarNext-Setup-$ver.exe"
+            $setupHash = (Get-FileHash $setupPath -Algorithm SHA256).Hash
+            Set-Content -Path ($setupPath + '.sha256') -Value "$setupHash  $(Split-Path $setupPath -Leaf)" -Encoding ascii
+            Write-Host "OK  $setupPath"
+            Write-Host "SHA256  $setupHash"
+        } else { Write-Host "WARN: ISCC failed ($LASTEXITCODE)" }
     } else { Write-Host "skip Inno Setup: ISCC.exe not found" }
 }

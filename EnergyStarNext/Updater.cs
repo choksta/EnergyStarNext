@@ -1,5 +1,7 @@
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace EnergyStarNext;
 
@@ -16,6 +18,8 @@ internal sealed class UpdateInfo
     public string AssetName { get; set; } = "";
     public string AssetUrl { get; set; } = "";
     public long AssetSize { get; set; }
+    public string Sha256Url { get; set; } = "";
+    public string Sha256 { get; set; } = "";
     public string PublishedAt { get; set; } = "";
     public string Error { get; set; } = "";
 }
@@ -87,15 +91,17 @@ internal static class Updater
             result.HasUpdate = !prerelease && !draft && latest > new Version(current.Major, current.Minor, Math.Max(current.Build, 0));
             result.Ok = true;
 
-            // 优先选安装包资产（EnergyStarNext-Setup-*.exe），其次 zip
+            // 优先选安装包资产（EnergyStarNext-Setup-*.exe），其次 zip；同时找 Setup 的 .sha256 资产
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
-                JsonElement? setup = null, zip = null;
+                JsonElement? setup = null, zip = null, setupSha = null;
                 foreach (var a in assets.EnumerateArray())
                 {
                     if (a.ValueKind != JsonValueKind.Object) continue;
                     string name = GetString(a, "name");
-                    if (name.StartsWith("EnergyStarNext-Setup-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    if (name.StartsWith("EnergyStarNext-Setup-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".exe.sha256", StringComparison.OrdinalIgnoreCase))
+                        setupSha = a;
+                    else if (name.StartsWith("EnergyStarNext-Setup-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                         setup = a;
                     else if (name.StartsWith("EnergyStarNext-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                         zip = a;
@@ -108,6 +114,8 @@ internal static class Updater
                     if (p.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.TryGetInt64(out long n))
                         result.AssetSize = n;
                 }
+                if (setup != null && setupSha is { } sh)
+                    result.Sha256Url = GetString(sh, "browser_download_url");
             }
             return result;
         }
@@ -120,6 +128,31 @@ internal static class Updater
 
     private static string GetString(JsonElement obj, string name)
         => obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() ?? "" : "";
+
+    /// <summary>从 sha256 文件内容提取 64 位十六进制哈希（支持 "HASH  filename" 或纯 HASH）；解析失败返回空串。</summary>
+    public static string ParseSha256(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var m = Regex.Match(text, @"[0-9a-fA-F]{64}");
+        return m.Success ? m.Value.ToLowerInvariant() : "";
+    }
+
+    private static async Task<string> FetchSha256Async(HttpClient http, string url, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.UserAgent.ParseAdd(UserAgent);
+            using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return "";
+            return ParseSha256(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        }
+        catch (Exception ex)
+        {
+            Log.Info("update sha fetch failed: " + ex.Message);
+            return "";
+        }
+    }
 
     private static HttpClient CreateClient(int timeoutSec)
     {
@@ -154,6 +187,8 @@ internal static class Updater
             }
             var info = ParseReleaseJson(body, current);
             info.Current = FormatVersion(current);
+            if (info.Ok && info.Sha256Url.Length > 0)
+                info.Sha256 = await FetchSha256Async(http, info.Sha256Url, ct).ConfigureAwait(false);
             return info;
         }
         catch (OperationCanceledException)
@@ -169,9 +204,10 @@ internal static class Updater
     }
 
     /// <summary>
-    /// 下载安装包到 destPath（先写 .part 再改名）。expectedSize &gt; 0 时校验文件大小，不一致则删除并返回 false。
+    /// 下载安装包到 destPath（先写 .part 再改名）。expectedSize &gt; 0 校验文件大小；expectedSha256 非空时校验 SHA-256。
+    /// 任一校验失败则删除 .part 并返回 false。
     /// </summary>
-    public static async Task<bool> DownloadInstallerAsync(string url, string destPath, long expectedSize,
+    public static async Task<bool> DownloadInstallerAsync(string url, string destPath, long expectedSize, string expectedSha256,
         IProgress<(long Done, long Total)>? progress, CancellationToken ct = default)
     {
         string part = destPath + ".part";
@@ -206,6 +242,20 @@ internal static class Updater
                 if (expectedSize > 0 && done != expectedSize)
                 {
                     Log.Info($"update download size mismatch: got={done} expected={expectedSize}");
+                    try { File.Delete(part); } catch { }
+                    return false;
+                }
+            }
+            if (expectedSha256.Length == 0)
+                Log.Info("update download: no sha256 asset, verified by size only");
+            else
+            {
+                string got;
+                using (var fs = File.OpenRead(part))
+                    got = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+                if (!string.Equals(got, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Info($"update download sha256 mismatch: got={got} expected={expectedSha256}");
                     try { File.Delete(part); } catch { }
                     return false;
                 }

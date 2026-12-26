@@ -18,6 +18,8 @@ internal sealed class Settings
     public bool TrayHintShown { get; set; } = false;
     /// <summary>上次成功检查更新的 Unix 秒（自动检查每 24 小时最多一次）。</summary>
     public long LastUpdateCheckUnix { get; set; } = 0;
+    /// <summary>启动后是否自动静默检查更新（每 24 小时最多一次，只访问 GitHub API）。</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
 
     [JsonIgnore] public bool DryRun { get; set; }
 
@@ -53,7 +55,11 @@ internal sealed class Settings
             if (File.Exists(FilePath))
                 return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Opts) ?? new Settings();
         }
-        catch (Exception e) { Log.Info("config load failed: " + e.Message); }
+        catch (Exception e)
+        {
+            Log.Info("config load failed: " + e.Message);
+            Storage.BackupCorrupt(FilePath);
+        }
         var s = new Settings();
         s.Save();
         return s;
@@ -61,11 +67,6 @@ internal sealed class Settings
 
     public void Save()
     {
-        try
-        {
-            Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Opts));
-        }
-        catch (Exception e) { Log.Info("config save failed: " + e.Message); }
+        Storage.WriteAtomic(FilePath, JsonSerializer.Serialize(this, Opts));
     }
 }

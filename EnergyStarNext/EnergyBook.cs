@@ -184,16 +184,15 @@ internal sealed class EnergyBook
                 Save();
             }
         }
-        catch { }
+        catch (Exception e)
+        {
+            Log.Info("energy ledger load failed: " + e.Message);
+            Storage.BackupCorrupt(_path);
+        }
     }
 
     private void Save()
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(_path, JsonSerializer.Serialize(_store));
-        }
-        catch { }
+        Storage.WriteAtomic(_path, JsonSerializer.Serialize(_store));
     }
 }

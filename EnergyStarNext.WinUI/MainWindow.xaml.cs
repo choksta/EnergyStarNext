@@ -141,7 +141,7 @@ public sealed partial class MainWindow : Window
             else { uint dpi = GetDpiForWindow(_hwnd); if (dpi > 0) scale = dpi / 96.0; }
         }
         catch { }
-        int w = (int)(1000 * scale), h = (int)(940 * scale);
+        int w = (int)(1000 * scale), h = (int)(972 * scale);
         var wa = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         if (wa.Width > 0 && wa.Height > 0)
         {
@@ -196,6 +196,7 @@ public sealed partial class MainWindow : Window
             RefreshSwitch.IsOn = _ctl.Settings.SwitchRefreshRateOnBattery;
             AudioSwitch.IsOn = _ctl.Settings.AudioExemption;
             AutoStartSwitch.IsOn = _ctl.IsAutoStartEnabled();
+            AutoCheckSwitch.IsOn = _ctl.Settings.AutoCheckUpdates;
             int combo = Array.IndexOf(RefreshChoices, _ctl.Settings.BatteryRefreshRate);
             if (RefreshCombo.SelectedIndex != (combo < 0 ? 0 : combo)) RefreshCombo.SelectedIndex = combo < 0 ? 0 : combo;
             PauseButton.Content = eng.Paused ? "恢复节流" : "暂停节流";
@@ -271,6 +272,17 @@ public sealed partial class MainWindow : Window
         if (today.BatterySec > 0) sb.Append($"（占离电 {today.ThrottledSec / today.BatterySec * 100:0}%）");
         EnergySessionText.Text = sb.ToString();
 
+        var health = _ctl.BatteryInfo;
+        if (health != null)
+        {
+            string design = health.DesignMWh > 0 ? $"{health.DesignMWh:0} mWh" : "—";
+            string fullH = health.FullMWh > 0 ? $"{health.FullMWh:0} mWh" : "—";
+            string wear = health.DesignMWh > 0 && health.FullMWh > 0 ? $"{health.WearPct:0.0}%" : "—";
+            string cyc = health.Cycles.HasValue ? $"{health.Cycles} 次" : "未提供";
+            EnergyHealthText.Text = $"电池健康：设计 {design} · 满充 {fullH} · 损耗 {wear} · 循环 {cyc}";
+        }
+        else EnergyHealthText.Text = "电池健康：读取中或当前设备不支持…";
+
         // 节省（只认最近一次可靠对照实测）
         double saved = book.EstimateSavedMWh(DateTime.Now);
         if (ab != null && ab.Reliable && ab.DeltaPct > 0 && saved > 0)
@@ -296,6 +308,21 @@ public sealed partial class MainWindow : Window
         AbStatusText.Text = _ctl.AbTestStatus;
         AbButton.IsEnabled = !_ctl.AbTestRunning;
 
+        // 进程能耗影响排行（按 CPU 时间；只反映 CPU 占用，不是瓦数）
+        var top = _ctl.ProcessEnergy.Top(6);
+        if (top.Count == 0) ProcessTopText.Text = "（启动 10 秒后开始统计）";
+        else
+        {
+            var throttledSet = new HashSet<string>(_ctl.Engine.ThrottledSnapshot().Select(x => $"{x.Pid}:{x.Name}"));
+            var topSb = new StringBuilder();
+            foreach (var row in top)
+            {
+                string mark = throttledSet.Contains($"{row.Pid}:{row.Name}") ? "  已节流" : "";
+                topSb.AppendLine($"{row.Name,-22} cpu {row.CpuMs / 1000.0,6:0.0}s  全机平均 {row.AvgCpuPct,4:0.0}%{mark}");
+            }
+            ProcessTopText.Text = topSb.ToString().TrimEnd();
+        }
+
         // 近 7 天
         var h = new StringBuilder();
         bool canEst = ab != null && ab.Reliable && ab.DeltaPct > 0;
@@ -306,6 +333,70 @@ public sealed partial class MainWindow : Window
             h.AppendLine($"{kv.Key}  离电 {Dur(d.BatterySec),6}  耗电 {d.MWh,6:0} mWh  节流 {Dur(d.ThrottledSec),6}  约省 {est}");
         }
         EnergyHistoryText.Text = h.Length > 0 ? h.ToString().TrimEnd() : "（暂无记录）";
+    }
+
+    private void OnExportEnergyReportClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EnergyStarNext");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, $"energy-report-{DateTime.Now:yyyyMMdd-HHmmss}.md");
+            File.WriteAllText(path, BuildEnergyReport(), new UTF8Encoding(false));
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            AbStatusText.Text = "报告已导出：" + Path.GetFileName(path);
+            Log.Info("energy report exported: " + path);
+        }
+        catch (Exception ex)
+        {
+            Log.Info("energy report failed: " + ex.Message);
+            AbStatusText.Text = "导出报告失败：" + ex.Message;
+        }
+    }
+
+    private string BuildEnergyReport()
+    {
+        var book = _ctl.EnergyBook;
+        var ab = book.LastAbTest;
+        var today = book.Today;
+        var sb = new StringBuilder();
+        sb.AppendLine("# EnergyStar Next 能耗报告");
+        sb.AppendLine();
+        sb.AppendLine($"- 生成时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"- 版本：v{CurrentVersion}");
+        sb.AppendLine($"- 电源：{(SysPower.IsOnBattery() ? "离电" : "插电")} · 休眠{(SysPower.HibernateEnabled() ? "已启用" : "未启用")} · 主屏 {DisplayPower.CurrentRefreshHz()} Hz");
+        sb.AppendLine(book.SessionSec > 0
+            ? $"- 本次电池会话：{Dur(book.SessionSec)} · 已耗 {book.SessionMWh:0} mWh · 平均 {book.SessionMWh / (book.SessionSec / 3600.0) / 1000.0:0.0} W"
+            : "- 本次电池会话：暂无离电记录");
+        sb.AppendLine($"- 今日：离电 {Dur(today.BatterySec)} · 耗电 {today.MWh:0} mWh · 节流覆盖 {Dur(today.ThrottledSec)}");
+        double saved = book.EstimateSavedMWh(DateTime.Now);
+        if (ab != null && ab.Reliable && ab.DeltaPct > 0 && saved > 0)
+            sb.AppendLine($"- 今日约省：{saved:0} mWh ≈ {EnergyBook.SavedMinutes(saved, ab.AvgOnW):0.#} 分钟续航（按 {ab.Time} 对照实测 −{ab.DeltaPct:0.#}% 推算）");
+        else sb.AppendLine("- 今日约省：—（无可靠对照实测）");
+        sb.AppendLine();
+        sb.AppendLine("## A/B 对照实测");
+        sb.AppendLine(ab == null ? "还没有结果"
+            : $"- {ab.Time}：节能生效 {ab.AvgOnW:0.0} W vs 全部暂停 {ab.AvgOffW:0.0} W → Δ{ab.DeltaW:0.0} W（{ab.DeltaPct:0.#}%）· 标准误 ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}");
+        sb.AppendLine();
+        var health = _ctl.BatteryInfo;
+        sb.AppendLine("## 电池健康");
+        sb.AppendLine(health == null ? "未读到（powercfg 电池报告不可用）"
+            : $"设计 {health.DesignMWh:0} mWh · 满充 {health.FullMWh:0} mWh · 损耗 {health.WearPct:0.0}% · 循环 {(health.Cycles.HasValue ? health.Cycles.ToString() : "未提供")}");
+        sb.AppendLine();
+        sb.AppendLine("## 进程能耗影响（本次运行，按 CPU 时间，Top 6）");
+        var top = _ctl.ProcessEnergy.Top(6);
+        if (top.Count == 0) sb.AppendLine("暂无数据");
+        else foreach (var row in top)
+            sb.AppendLine($"- {row.Name} ({row.Pid})：CPU {row.CpuMs / 1000.0:0.0}s · 全机平均 {row.AvgCpuPct:0.0}%");
+        sb.AppendLine();
+        sb.AppendLine("## 近 7 天");
+        sb.AppendLine("| 日期 | 离电 | 耗电 mWh | 节流覆盖 |");
+        sb.AppendLine("|---|---|---|---|");
+        foreach (var kv in book.RecentDays(7))
+            sb.AppendLine($"| {kv.Key} | {Dur(kv.Value.BatterySec)} | {kv.Value.MWh:0} | {Dur(kv.Value.ThrottledSec)} |");
+        sb.AppendLine();
+        sb.AppendLine("> 口径：耗电为电池固件放电功率 5 秒采样积分；进程排行仅反映 CPU 时间相对整机容量，不是瓦数。");
+        return sb.ToString();
     }
 
     private void ShowInfo(string message, InfoBarSeverity severity = InfoBarSeverity.Success)
@@ -344,6 +435,14 @@ public sealed partial class MainWindow : Window
         if (_updating || !_built) return;
         int idx = RefreshCombo.SelectedIndex;
         if (idx >= 0 && idx < RefreshChoices.Length) _ctl.SetBatteryRefreshRate(RefreshChoices[idx]);
+    }
+
+    private void OnOnAutoCheckToggled(object sender, RoutedEventArgs e)
+    {
+        if (_updating || !_built) return;
+        bool on = AutoCheckSwitch.IsOn;
+        _ctl.SetAutoCheckUpdates(on);
+        ShowInfo(on ? "已开启自动检查更新（每 24 小时最多一次）" : "已关闭自动检查更新（仍可手动点「检查更新」）");
     }
 
     private void OnOnAudioToggled(object sender, RoutedEventArgs e)
@@ -622,6 +721,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Delay(6000);
+            if (!_ctl.Settings.AutoCheckUpdates) return;
             if (_ctl.Settings.DryRun || !_ctl.Settings.FirstRunDone || _updateDialogOpen || _updateBusy) return;
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (now - _ctl.Settings.LastUpdateCheckUnix < 86400) return;
@@ -703,7 +803,7 @@ public sealed partial class MainWindow : Window
             dateTxt.Length > 0 ? $"发布于 {dateTxt}" : "",
             r.AssetUrl.Length > 0 ? $"安装包 {r.AssetName}（{sizeTxt}）" : "未找到安装包资产，可前往发布页下载",
         }.Where(s => s.Length > 0));
-        UpdateNotes.Text = r.Notes.Length > 0 ? r.Notes : "（这个版本没有填写更新说明）";
+        UpdateNotes.Text = r.Notes.Length > 0 ? MarkdownLite.ToPlainText(r.Notes) : "（这个版本没有填写更新说明）";
         UpdateHint.Text = "升级会保留现有配置与白/黑名单；安装程序会先让当前实例优雅退出（还原节流与刷新率）再覆盖安装。";
         UpdateProgress.Visibility = Visibility.Collapsed;
         UpdateProgress.IsIndeterminate = false;
@@ -742,6 +842,12 @@ public sealed partial class MainWindow : Window
 
     private void OnUpdateSecondary(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
+        if (_downloadBusy)
+        {
+            try { _downloadCts?.Cancel(); } catch { }
+            UpdateHint.Text = "正在取消下载…";
+            return;
+        }
         string url = _updateInfo?.ReleaseUrl ?? "";
         if (url.Length == 0) url = Updater.ReleasesPage;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
@@ -766,7 +872,8 @@ public sealed partial class MainWindow : Window
         string dest = Path.Combine(dir, safeName);
 
         UpdateDialog.IsPrimaryButtonEnabled = false;
-        UpdateDialog.IsSecondaryButtonEnabled = false;
+        UpdateDialog.SecondaryButtonText = "取消下载";
+        UpdateDialog.IsSecondaryButtonEnabled = true;
         UpdateProgress.Visibility = Visibility.Visible;
         UpdateProgress.IsIndeterminate = info.AssetSize <= 0;
         UpdateProgress.Value = 0;
@@ -788,7 +895,7 @@ public sealed partial class MainWindow : Window
             }
         });
 
-        bool ok = await Updater.DownloadInstallerAsync(info.AssetUrl, dest, info.AssetSize, progress, cts.Token);
+        bool ok = await Updater.DownloadInstallerAsync(info.AssetUrl, dest, info.AssetSize, info.Sha256, progress, cts.Token);
         if (!ReferenceEquals(_downloadCts, cts)) return; // 弹窗已关闭/重开，旧任务结果不再碰界面
         _downloadBusy = false;
         if (cts.IsCancellationRequested)
@@ -796,6 +903,7 @@ public sealed partial class MainWindow : Window
             UpdateProgress.Visibility = Visibility.Collapsed;
             UpdateDialog.PrimaryButtonText = "下载安装包";
             UpdateDialog.IsPrimaryButtonEnabled = info.AssetUrl.Length > 0;
+            UpdateDialog.SecondaryButtonText = "打开发布页";
             UpdateDialog.IsSecondaryButtonEnabled = info.ReleaseUrl.Length > 0;
             UpdateHint.Text = "已取消下载。";
             return;
@@ -803,9 +911,10 @@ public sealed partial class MainWindow : Window
         if (!ok)
         {
             UpdateProgress.Visibility = Visibility.Collapsed;
-            UpdateHint.Text = "下载失败（网络中断、文件大小校验不一致，或 GitHub 无法访问）。可以重试，或点「打开发布页」手动下载。";
+            UpdateHint.Text = "下载失败（网络中断、SHA-256 / 文件大小校验不一致，或 GitHub 无法访问）。可以重试，或点「打开发布页」手动下载。";
             UpdateDialog.PrimaryButtonText = "重试下载";
             UpdateDialog.IsPrimaryButtonEnabled = true;
+            UpdateDialog.SecondaryButtonText = "打开发布页";
             UpdateDialog.IsSecondaryButtonEnabled = true;
             Log.Info("update: download failed");
             return;
@@ -814,8 +923,10 @@ public sealed partial class MainWindow : Window
         UpdateProgress.Visibility = Visibility.Collapsed;
         UpdateDialog.PrimaryButtonText = "运行安装包";
         UpdateDialog.IsPrimaryButtonEnabled = true;
+        UpdateDialog.SecondaryButtonText = "打开发布页";
         UpdateDialog.IsSecondaryButtonEnabled = true;
-        UpdateHint.Text = "下载完成并已校验文件大小。点「运行安装包」开始升级：会先退出当前程序，再自动覆盖安装（保留配置与规则）。\n如果 SmartScreen 提示“未知发布者”：安装包未签名，属预期，点「更多信息 → 仍要运行」即可。";
+        string verify = info.Sha256.Length > 0 ? "SHA-256 与发布页一致" : "未发布 SHA-256，仅校验了文件大小";
+        UpdateHint.Text = $"下载完成（{verify}）。点「运行安装包」开始升级：会先退出当前程序，再自动覆盖安装（保留配置与规则）。\n如果 SmartScreen 提示“未知发布者”：安装包未签名，属预期，点「更多信息 → 仍要运行」即可。";
         Log.Info("update: downloaded " + dest);
     }
 

@@ -41,6 +41,8 @@ internal sealed class TrayController : IDisposable
     private bool _lastBattery;
     private bool _disposed;
     private readonly EnergyBook _energy;
+    private readonly ProcessEnergyTracker _processEnergy = new();
+    private BatteryHealthInfo? _batteryHealth;
     private readonly DispatcherQueueTimer _energyTimer;
     private long _lastEnergyTick;
     private CancellationTokenSource? _abCts;
@@ -48,6 +50,8 @@ internal sealed class TrayController : IDisposable
     public Settings Settings => _s;
     public Engine Engine => _engine;
     public EnergyBook EnergyBook => _energy;
+    public ProcessEnergyTracker ProcessEnergy => _processEnergy;
+    public BatteryHealthInfo? BatteryInfo => _batteryHealth;
     public bool AbTestRunning { get; private set; }
     public string AbTestStatus { get; private set; } = "";
     public bool Exiting { get; private set; }
@@ -117,6 +121,13 @@ internal sealed class TrayController : IDisposable
         _energyTimer.Interval = TimeSpan.FromSeconds(5);
         _energyTimer.Tick += (_, _) => SampleEnergy();
         _energyTimer.Start();
+
+        // 电池健康（设计/满充容量、循环次数）在后台读一次，不阻塞启动
+        Task.Run(() =>
+        {
+            var h = BatteryHealth.Read();
+            if (h != null) _batteryHealth = h;
+        });
     }
 
     private static Icon LoadTrayIcon(string file)
@@ -195,6 +206,13 @@ internal sealed class TrayController : IDisposable
         _s.SwitchRefreshRateOnBattery = on;
         _s.Save();
         ApplyDisplayPolicy(SysPower.IsOnBattery());
+        _win.RefreshState();
+    }
+
+    public void SetAutoCheckUpdates(bool on)
+    {
+        _s.AutoCheckUpdates = on;
+        _s.Save();
         _win.RefreshState();
     }
 
@@ -421,15 +439,20 @@ internal sealed class TrayController : IDisposable
     private void SampleEnergy()
     {
         if (_disposed || _s.DryRun) return;
-        _ = Task.Run(() => Metrics.Read()).ContinueWith(t =>
+        _ = Task.Run(() =>
+        {
+            var r = Metrics.Read();
+            var samples = ProcessEnergyTracker.Collect();
+            return (r, samples);
+        }).ContinueWith(t =>
         {
             if (t.IsFaulted) return;
-            var r = t.Result;
-            _win.DispatcherQueue.TryEnqueue(() => OnEnergySample(r));
+            var (r, samples) = t.Result;
+            _win.DispatcherQueue.TryEnqueue(() => OnEnergySample(r, samples));
         });
     }
 
-    private void OnEnergySample(Metrics.BatteryReading r)
+    private void OnEnergySample(Metrics.BatteryReading r, List<ProcCpuSample> samples)
     {
         if (_disposed) return;
         long now = Environment.TickCount64;
@@ -437,6 +460,7 @@ internal sealed class TrayController : IDisposable
         {
             double dt = (now - _lastEnergyTick) / 1000.0;
             _energy.Tick(r.Watts * 1000.0, dt, !r.Online, _engine.ActiveNow && !_engine.Paused, DateTime.Now);
+            _processEnergy.Tick(samples, dt);
         }
         _lastEnergyTick = now;
     }

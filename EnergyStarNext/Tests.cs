@@ -150,6 +150,56 @@ internal static class Tests
         var uErr = Updater.ParseReleaseJson("{\"message\":\"API rate limit exceeded\"}", new Version(0, 10, 0));
         Check(!uErr.Ok && uErr.Error.Contains("API rate limit exceeded"), "update: API error message surfaces");
 
+        // 5e. 原子写与损坏备份 / Markdown 清洗 / 更新 sha256 / 进程能耗排行 / 电池健康解析
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"esn-storage-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string f = Path.Combine(tmpDir, "state.json");
+            Check(Storage.WriteAtomic(f, "{\"v\":1}") && File.ReadAllText(f) == "{\"v\":1}", "storage: atomic write creates file");
+            Check(Storage.WriteAtomic(f, "{\"v\":2}") && File.ReadAllText(f) == "{\"v\":2}", "storage: atomic replace updates file");
+            Check(File.Exists(f + ".bak") && File.ReadAllText(f + ".bak") == "{\"v\":1}", "storage: keeps previous version as .bak");
+            string bak = Storage.BackupCorrupt(f);
+            Check(bak.Length > 0 && File.Exists(bak), "storage: corrupt backup copy created");
+        }
+        finally { try { Directory.Delete(tmpDir, true); } catch { } }
+
+        string md = MarkdownLite.ToPlainText("## 新增\n- **重要** 修复 `bug`\n见 [发布页](https://example.com)\n\n\n结束");
+        Check(md.Contains("新增") && !md.Contains("#") && !md.Contains("**"), "markdown: headings/emphasis stripped");
+        Check(md.Contains("• 重要 修复 bug") && md.Contains("发布页（https://example.com）"), "markdown: bullet, inline code and link converted");
+
+        string sha = new string('a', 64);
+        Check(Updater.ParseSha256(sha + "  EnergyStarNext-Setup-0.12.0.exe\n") == sha && Updater.ParseSha256("not-a-hash") == "",
+            "updater: parse sha256 file content");
+        const string relWithSha = """
+        {"tag_name":"v0.12.0","html_url":"https://example.com/r","body":"notes","published_at":"2026-12-27T00:00:00Z",
+         "assets":[
+           {"name":"EnergyStarNext-Setup-0.12.0.exe","size":100,"browser_download_url":"https://example.com/setup.exe"},
+           {"name":"EnergyStarNext-Setup-0.12.0.exe.sha256","size":100,"browser_download_url":"https://example.com/setup.exe.sha256"}
+         ]}
+        """;
+        var uSha = Updater.ParseReleaseJson(relWithSha, new Version(0, 11, 0));
+        Check(uSha.Sha256Url == "https://example.com/setup.exe.sha256" && uSha.AssetName == "EnergyStarNext-Setup-0.12.0.exe",
+            "updater: picks .sha256 asset alongside Setup exe");
+
+        var tracker = new ProcessEnergyTracker();
+        int cores = Environment.ProcessorCount;
+        tracker.Tick(new[] { new ProcCpuSample(10, "app.exe", 1000), new ProcCpuSample(20, "other.exe", 500) }, 10);
+        tracker.Tick(new[] { new ProcCpuSample(10, "app.exe", 2200), new ProcCpuSample(20, "other.exe", 600) }, 10);
+        tracker.Tick(new[] { new ProcCpuSample(10, "app.exe", 2400), new ProcCpuSample(20, "other.exe", 600) }, 10);
+        var top = tracker.Top(2);
+        Check(top.Count == 2 && top[0].Name == "app.exe" && Math.Abs(top[0].CpuMs - 1400) < 1, "process energy: accumulates CPU delta per pid");
+        Check(Math.Abs(top[0].AvgCpuPct - Math.Round(1400.0 / (30000.0 * cores) * 100, 1)) < 0.05, "process energy: avg pct relative to whole machine");
+        tracker.Tick(new[] { new ProcCpuSample(10, "reused.exe", 99999) }, 5);
+        Check(tracker.Top(2)[0].Name == "app.exe", "process energy: pid reuse with different name ignored");
+
+        const string brHtml = "<td><span class=\"label\">DESIGN CAPACITY</span></td><td>99,072 mWh </td></tr><tr><td><span class=\"label\">FULL CHARGE CAPACITY</span></td><td>93,500 mWh </td></tr><tr><td><span class=\"label\">CYCLE COUNT</span></td><td> 120 </td>";
+        var bh = BatteryHealth.ParseHtml(brHtml);
+        Check(Math.Abs(bh.DesignMWh - 99072) < 0.1 && Math.Abs(bh.FullMWh - 93500) < 0.1 && bh.Cycles == 120, "battery health: parses design/full/cycles");
+        Check(Math.Abs(bh.WearPct - 5.62) < 0.1, "battery health: wear percent");
+        var bhNone = BatteryHealth.ParseHtml("<td><span class=\"label\">CYCLE COUNT</span></td><td> - </td>");
+        Check(!bhNone.Ok && bhNone.Cycles == null, "battery health: missing values handled");
+
         // 6. 结构体与常量（Win32 契约）
         Check(Native.ProcessPowerThrottling == 4, "ProcessPowerThrottling == 4");
         Check(Native.THROTTLING_EXECUTION_SPEED == 0x1 && Native.THROTTLING_IGNORE_TIMER_RESOLUTION == 0x4, "throttling flags");

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.12.0 — 2026-12-27
+
+- **可靠性**：新增核心 `Storage.cs`，`config.json` / `energy-daily.json` / `display.json` 改为原子写入（临时文件 + `File.Replace`）并保留 `.bak`；配置/账本解析失败时先把损坏文件另存 `.corrupt-<时间>` 再重建（不再静默覆盖用户规则）。
+- **更新校验**：`release.ps1` 为 Setup 额外生成 `.sha256`；`Updater` 解析并下载该资产，校验通过后才落盘（缺失时退回大小校验并在界面写明）；下载失败提示区分 SHA-256/大小校验；更新说明经 `MarkdownLite` 清洗（去掉 `##` / `**` / 反引号，链接转「文字（地址）」，列表转 `•`）；下载中可点「取消下载」取消（Secondary 按钮动态切换）。
+- **自动检查更新开关**：`Settings.AutoCheckUpdates`（默认开）+ 节能开关卡新增开关；关闭后启动不再请求 GitHub，仍可手动「检查更新」。
+- **能耗弹窗增强**：新增「进程能耗影响 Top 6」（每 5 秒采样进程累计 CPU 时间增量，按相对整机平均占用排序并标注已节流；口径写明只反映 CPU 占用不是瓦数；核心 `ProcessEnergy.cs`）；新增「电池健康」（后台 `powercfg /batteryreport` 解析设计/满充容量、损耗、循环，核心 `BatteryHealth.cs`）；新增「导出报告…」把会话、今日、A/B、电池健康、进程排行、近 7 天账本写成 `energy-report-*.md`；弹窗内容放进 ScrollViewer，窗口高度 940→972 逻辑像素。
+- **工程清理**：删除第一代 WinForms 遗留源码（`MainForm.cs` / `ToggleSwitch.cs` / `TrayContext.cs` / `Program.cs` / 旧 csproj / 旧 README）；新增 `scripts/preflight.ps1`（编译 + 自检 + 干跑 + 检查更新）；自检 58 → 72 项（原子写/备份、Markdown 清洗、SHA-256 解析与资产挑选、进程 CPU 增量排行、电池报告解析、pid 复用防护）。
+- 验证：自检 72 项；Debug 实机验证 6 开关布局、自动检查开关写配置、能耗弹窗新板块（电池健康 99072/99072 mWh 0.0%、进程 Top 6、报告导出 1317 字节 md）；发布 v0.12.0 后用旧版构建实测 更新弹窗（SHA-256 校验下载）、更新检查、安装升级（详见发布记录/记忆）。
+
 ## v0.11.1 — 2026-12-27
 
 - **修复托盘菜单点击无反应（含「退出」）**：`H.NotifyIcon` 默认 `ContextMenuMode.PopupMenu`，会把 XAML `MenuFlyout` 转成系统原生弹出菜单，点击项时只执行 `Command`（`PopupItem.Click` → `flyoutItem.Command?.TryExecute`），不会触发 `MenuFlyoutItem.Click` 事件。之前所有托盘菜单项（打开主界面 / 暂停节流 / 插电时也节流 / 离电自动降刷新率 / 启用休眠 / 导出诊断 / 检查更新 / 打开日志 / 退出）都绑的 `Click`，所以菜单能弹出但点任何一项都无效。改用 `Command = new RelayCommand(...)` 绑定全部菜单项（含 `ToggleMenuFlyoutItem`）；该模式下 `MenuFlyout.Opening` 也不会触发，勾选状态改由 `UpdateTray()` 调 `SyncMenu()` 同步。
