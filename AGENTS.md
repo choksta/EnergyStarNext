@@ -7,7 +7,7 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 - 构建（x64，需 .NET 10 SDK）：`dotnet build EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Debug -p:Platform=x64`
 - 自检：`EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --selftest`（58 项，退出码 0）；`--check-update` 可实测 GitHub 检查更新（退出码 0=成功）
 - 干跑看会压谁：同上的 exe 加 `--dry-run --once --battery`（不改任何东西）
-- 发布：改 `EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj` 的 `<Version>` → `powershell -ExecutionPolicy Bypass -File scripts\release.ps1`（publish → selftest → dist → zip → Inno Setup 编 Setup → `release\`）；**不用 GitHub Actions**（仓库 Actions 已关闭）
+- 发布：改 `EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj` 的 `<Version>` → `powershell -ExecutionPolicy Bypass -File scripts\release.ps1`（publish → selftest → dist → zip → Inno Setup 编 Setup → `release\`）→ `gh release create vX.Y.Z release\EnergyStarNext-Setup-X.Y.Z.exe release\EnergyStarNext-vX.Y.Z-win-x64.zip release\...sha256 --title ... --notes-file ...` 上传资产；**不用 GitHub Actions**（仓库 Actions 已关闭）。发布后可用安装版 `--check-update` 复测，并删掉 `release\` 里的旧版本产物
 - 安装器：`installer\EnergyStarNext.iss`（Inno Setup 6，`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`）。`DefaultDirName` 是 `{autopf}\EnergyStar Next`（带空格，别改回 `EnergyStarNext`：本机 Inno 往旧目录覆盖 exe 恒报 MoveFile 5）
 - 可选签名：`scripts\sign.ps1 -PfxPath ...`（无证书跳过）
 
@@ -28,8 +28,8 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 
 ## 目录
 
-- `EnergyStarNext\` — 核心：Engine / AudioSessions / DisplayPower / SysPower / ProcessTable / Settings / Native / Tests（另含第一代 WinForms 界面，仅历史参考）
-- `EnergyStarNext.WinUI\` — WinUI 3 入口：App / MainWindow / TrayController / PowerNotificationWindow / Metrics
+- `EnergyStarNext\` — 核心：Engine / AudioSessions / DisplayPower / SysPower / EnergyBook / Updater / ProcessTable / Settings / Native / Tests（另含第一代 WinForms 界面，仅历史参考）
+- `EnergyStarNext.WinUI\` — WinUI 3 入口：App / MainWindow（含 `UpdateDialog`）/ TrayController / PowerNotificationWindow / Metrics / ProcRow / ProcChoice
 - `installer\` — Inno 脚本 + 中文向导 + runtime_check / runtime_bootstrap
 - `scripts\` — release.ps1 / sign.ps1 / install.ps1 / uninstall.ps1 / ui_smoke.py / power_probe.py
 - `LICENSE`（GPL-3.0）、`CHANGELOG.md`

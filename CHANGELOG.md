@@ -7,7 +7,7 @@
 - **一键下载安装包**：`Updater.DownloadInstallerAsync` 流式下载到 `%LOCALAPPDATA%\EnergyStarNext\updates\`（先写 `.part`，按 Release 资产 `size` 校验，不一致即删除报错），弹窗内显示进度百分比与 MB；下载完主按钮变「运行安装包」，启动 Setup 并调用 `RequestExit()` 优雅退出（安装器 `PrepareToInstall` 本身也会 `--exit` 兜底）；取消/关闭弹窗会取消下载并清掉 `.part`。备注：安装包未签名，弹窗中明确提示 SmartScreen 属预期。
 - **CLI**：新增 `--check-update`（检查一次并打印 `current=… latest=… hasUpdate=… asset=…`，退出码 0=成功），便于脚本/排障。
 - **自检**：46 → 58 项（新增 12 项：tag 解析、短 tag、预发布后缀、非法 tag、格式化、更新检测、Setup 资产优先、notes 规范化、同版本非更新、预发布不提示、zip 回退、API 错误透出）。
-- 说明：本轮实现后未逐按钮点测更新弹窗（按用户要求停止界面点测）；`--check-update` 联网实测通过（`current=v0.11.0 latest=v0.10.0`），自动检查实测生效且不弹窗（仅改按钮文字）。
+- 说明：本轮实现后未逐按钮点测更新弹窗（按用户要求停止界面点测）；`--check-update` 发布前实测 `current=v0.11.0 latest=v0.10.0 hasUpdate=False`，发布后安装版实测 `current=v0.11.0 latest=v0.11.0 hasUpdate=False asset=EnergyStarNext-Setup-0.11.0.exe size=10684609`；自动检查实测生效且不弹窗（仅改按钮文字）。
 
 ## v0.10.0 — 2026-12-27
 

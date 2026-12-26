@@ -1,22 +1,22 @@
 # EnergyStar Next v0.11.0（WinUI 3 / Fluent 版）
 
-基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / Settings / Native / Tests 等）。
+基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / EnergyBook / Updater / Settings / Native / Tests 等）。
 
 ## 安装与运行
 
 ```text
 # 方式一（推荐）：安装包，双击即可（无需管理员，装到 %LOCALAPPDATA%\Programs\EnergyStar Next）
-release\EnergyStarNext-Setup-0.9.0.exe
+release\EnergyStarNext-Setup-0.11.0.exe
 
-# 方式二：release\EnergyStarNext-v0.9.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
+# 方式二：release\EnergyStarNext-v0.11.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
 
-# 方式三：不安装，直接跑 dist\EnergyStarNext.exe（约 41MB，需要系统已安装下面两个运行时）
+# 方式三：不安装，直接跑 dist\EnergyStarNext.exe（约 40.6MB，需要系统已安装下面两个运行时）
 ```
 
-- **运行时依赖（v0.7.0 起改为框架依赖，包体从 246MB 砍到 44.7MB）**：需要微软的 **Windows App Runtime 2.7**（Windows App SDK 2.7.2）和 **.NET 10 桌面运行时**。安装器启动时会自动检测，缺哪个就询问并下载官方安装器静默补装（Windows App Runtime 约 120MB、.NET 10 桌面运行时约 58MB，需联网）；拒绝或失败时给出官方下载链接。
+- **运行时依赖（v0.7.0 起改为框架依赖，包体从 246MB 砍到 44.8MB）**：需要微软的 **Windows App Runtime 2.7**（Windows App SDK 2.7.2）和 **.NET 10 桌面运行时**。安装器启动时会自动检测，缺哪个就询问并下载官方安装器静默补装（Windows App Runtime 约 120MB、.NET 10 桌面运行时约 58MB，需联网）；拒绝或失败时给出官方下载链接。
 - **升级 / 重装**：安装器在整个安装开始前调用 `EnergyStarNext.exe --exit`，让正在运行的实例广播退出请求并**优雅退出**（还原后台进程节流与 120Hz、清理状态文件），然后才覆盖文件。v0.6 及更早的版本不认识 `--exit`，会被 `taskkill` 兜底结束（刷新率记录在 `display.json`，下次启动会还原）。静默升级（`/VERYSILENT`）在应用运行时也能成功。
 - 卸载：`设置 > 应用 > EnergyStar Next > 卸载`（或安装目录里 `unins000.exe`）；脚本安装用 `scripts\uninstall.ps1`。卸载会清空安装目录、快捷方式与卸载项，配置与日志保留。
-- 重新发版：改 `EnergyStarNext.WinUI.csproj` 的 `<Version>` 后运行 `scripts\release.ps1`，一条流水线完成 publish → selftest → 同步 dist（附带安装脚本）→ `release\...zip` + `.sha256` → 用 Inno Setup（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`，winget 装 `JRSoftware.InnoSetup`）自动同步 `.iss` 版本号并编出 `Setup.exe`；没有 ISCC 则跳过安装包。
+- 重新发版：改 `EnergyStarNext.WinUI.csproj` 的 `<Version>` 后运行 `scripts\release.ps1`，一条流水线完成 publish → selftest → 同步 dist（附带安装脚本）→ `release\...zip` + `.sha256` → 用 Inno Setup（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`，winget 装 `JRSoftware.InnoSetup`）自动同步 `.iss` 版本号并编出 `Setup.exe`；没有 ISCC 则跳过安装包。产物用 `gh release create vX.Y.Z release\EnergyStarNext-Setup-X.Y.Z.exe ...` 上传到 GitHub Releases（不走 Actions）。
 - 单实例：重复启动只会把已有窗口拉到前台（命名 Mutex + FindWindow）。
 - 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
 - 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（58 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）/ `--check-update`（检查一次更新并打印结果，退出码 0=成功）。

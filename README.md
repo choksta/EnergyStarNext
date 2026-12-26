@@ -14,12 +14,12 @@ EnergyStar Next 在电池供电时做三件事，让笔记本续航更长、风�
 
 | | EnergyStarX | EnergyStar Next |
 |---|---|---|
-| 界面 | WinUI 3 + MSIX（约 150MB，依赖声明有坑） | WinUI 3 / Fluent，免安装单目录 **44.7MB**，Setup **10MB** |
+| 界面 | WinUI 3 + MSIX（约 150MB，依赖声明有坑） | WinUI 3 / Fluent，解压/安装目录约 **44.8MB**，Setup 约 **10MB** |
 | 节流范围 | 非前台进程一律压 | 前台组 / 可见窗口整组 / 最近用过 / 白名单 / **音频播放** / 黑名单优先 |
 | 恢复 | 按名单猜 | **按 PID + 进程启动时间记账**，只恢复自己压过的；崩溃有 journal 对账 |
 | 熄屏 | 无 | **深档**（BACKGROUND_BEGIN） |
 | 刷新率 | 无 | **DisplayConfig** 多屏逐屏、不重置 HDR；纯 60Hz 屏无副作用 |
-| 遥测 | 有争议 | **零遥测**，不联网 |
+| 遥测 | 有争议 | **零遥测**；平时不联网，仅检查/下载更新时访问 GitHub |
 
 ## 功能
 
@@ -72,7 +72,7 @@ EnergyStar Next 在电池供电时做三件事，让笔记本续航更长、风�
 
 ### 方式一：安装包（推荐）
 
-到 [Releases](../../releases) 下载 `EnergyStarNext-Setup-x.y.z.exe` 双击即可（免管理员）。
+到 [Releases](https://github.com/choksta/EnergyStarNext/releases) 下载 `EnergyStarNext-Setup-x.y.z.exe` 双击即可（免管理员）。
 
 - 运行依赖：**.NET 10 桌面运行时** + **Windows App Runtime 2.7**。安装向导会自动检测，缺哪个就联网下载官方安装器补装（约 120MB + 58MB）。
 - 系统要求：**Windows 10 1809 (17763) 及以上，x64**。
@@ -115,7 +115,7 @@ dotnet publish EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Release -p:Pl
 - HDR 开启下的实际效果没有实测（开发机是 SDR 屏）。
 - 仅发布 x64 构建；ARM64 设备未测试。
 - 刷新率按"所有活动显示器"统一降到目标（不区分主副屏）。
-- 没有自动更新；`Setup.exe` 未签名（首次运行可能被 SmartScreen 提示"未知发布者"）。
+- 检查更新是**手动或每 24 小时静默查询一次**，下载完要自己点「运行安装包」走安装向导，**不会静默后台安装**；`Setup.exe` 未签名（首次运行可能被 SmartScreen 提示"未知发布者"）。
 - 节流依赖 `SetProcessInformation`（Windows 8+），受保护进程/系统进程打不开就跳过；**黑名单会连前台一起压**，别把日常主程序加进去。
 - 同一时间只允许一个实例（按用户）。
 
@@ -150,6 +150,7 @@ EnergyStarNext/                核心（.NET 10 class library 级别的纯 C# �
   Engine.cs                    前台感知 / 豁免组 / 黑名单 / 记账式节流 / 熄屏深档 / journal
   AudioSessions.cs             CoreAudio 活跃音频会话枚举（COM）
   DisplayPower.cs              DisplayConfig + GDI 回退的刷新率切换，display.json
+  EnergyBook.cs                能耗账本 / A-B 对照统计 / 持久化
   SysPower.cs                  AC/电池、直流叠加模式、休眠
   Updater.cs                   检查更新（GitHub Release JSON 解析）+ 下载安装包
   ProcessTable.cs              Toolhelp 进程快照
@@ -174,9 +175,10 @@ EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.ex
 # 干跑：看离电会压哪些进程
 EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --dry-run --once --battery
 
-# 一条龙发布（改 csproj 的 <Version> 后跑；需要 .NET 10 SDK + Inno Setup 6）
+# 一条龙打包（改 csproj 的 <Version> 后跑；需要 .NET 10 SDK + Inno Setup 6）
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1
 # → 产物 release\EnergyStarNext-Setup-X.Y.Z.exe、EnergyStarNext-vX.Y.Z-win-x64.zip + .sha256
+# 再用 gh release create vX.Y.Z release\EnergyStarNext-Setup-X.Y.Z.exe release\EnergyStarNext-vX.Y.Z-win-x64.zip release\EnergyStarNext-vX.Y.Z-win-x64.zip.sha256 上传到 GitHub Releases
 
 # 可选代码签名（需要 PFX 证书）
 powershell -ExecutionPolicy Bypass -File scripts\sign.ps1 -PfxPath C:\certs\esn.pfx -Password '***'
