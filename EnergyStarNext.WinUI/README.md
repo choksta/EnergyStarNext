@@ -1,4 +1,4 @@
-# EnergyStar Next v0.12.0（WinUI 3 / Fluent 版）
+# EnergyStar Next v0.12.1（WinUI 3 / Fluent 版）
 
 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / EnergyBook / Updater / Settings / Native / Tests 等）。
 
@@ -6,9 +6,9 @@
 
 ```text
 # 方式一（推荐）：安装包，双击即可（无需管理员，装到 %LOCALAPPDATA%\Programs\EnergyStar Next）
-release\EnergyStarNext-Setup-0.12.0.exe
+release\EnergyStarNext-Setup-0.12.1.exe
 
-# 方式二：release\EnergyStarNext-v0.12.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
+# 方式二：release\EnergyStarNext-v0.12.1-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
 
 # 方式三：不安装，直接跑 dist\EnergyStarNext.exe（约 40.6MB，需要系统已安装下面两个运行时）
 ```
@@ -21,10 +21,11 @@ release\EnergyStarNext-Setup-0.12.0.exe
 - 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
 - 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（72 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）/ `--check-update`（检查一次更新并打印结果，退出码 0=成功）。
 
-## 功能（v0.12.0）
+## 功能（v0.12.1）
 
 - **Mica 背景 + 自定义标题栏**，按 `XamlRoot.RasterizationScale` 居中定尺寸（1000×940 逻辑像素）。
 - 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（当前放电功率 W / 本次电池已耗 mWh / 本次已压后台 CPU 秒数 / 主屏刷新率 Hz）+ 「能耗详情」按钮 + 暂停/恢复按钮。
+- **v0.12.1 修复**：更新弹窗下载中点「取消下载」不再把弹窗关掉——取消后保留弹窗、提示「已取消下载。」、进度条收起、按钮恢复「下载安装包 / 打开发布页」，`.part` 同步删除，可立即重下。
 - **v0.12.0 新增**：节能开关卡加「自动检查更新」开关（关闭后启动不再查询 GitHub，仍可手动检查）；能耗弹窗加**电池健康**（powercfg 电池报告：设计/满充容量、损耗、循环）、**进程能耗影响 Top 6**（按进程 CPU 时间相对整机，只反映 CPU 占用不是瓦数，标注已节流）与「导出报告…」（Markdown 写到 `%LOCALAPPDATA%\EnergyStarNext\energy-report-*.md`）；更新弹窗说明按 Markdown 清洗展示、下载中「打开发布页」变「取消下载」、有 `.sha256` 资产时校验 SHA-256（否则退回大小校验并提示）；配置/账本/显示状态改原子写入并保留 `.bak`，配置损坏时另存 `.corrupt-<时间>`。第一代 WinForms 遗留源码已从仓库移除（git 历史可查）。
 - **能耗账本 + A/B 对照实测（v0.10.0）**：「能耗详情」弹窗（`EnergyDialog`）——每 5 秒读电池放电功率积分出本次会话/今日/近 7 天的耗电 mWh、离电时长、节流覆盖时长；「测一测（约 6 分钟）」跑两段各 3 分钟（节能生效 vs 全部暂停，期间阻止熄屏、接电即中止）比较平均放电功率，给 ΔW/Δ% + 均差标准误 + 样本数，差值 > 2×标准误才「可信」；「今日约省」= 今日耗电 × 最近一次可信实测的差值比例，没有就显示 `—`。`EnergyBook.cs` 核心，`TrayController` 5 秒采样 + `StartAbTest`，`Metrics.Read()` 读 WMI。
 - **暂停 = 全部放开**：停节流 + 还原刷新率 + 托盘变琥珀暂停图标；恢复时按当前策略重新套用。
@@ -35,7 +36,7 @@ release\EnergyStarNext-Setup-0.12.0.exe
 - **多屏 / HDR 友好的刷新率切换**：`DisplayPower` 改用 DisplayConfig（`QueryDisplayConfig` / `SetDisplayConfig`），对每条活动显示路径单独改 `refreshRate`，只动刷新率这一项、不重置 HDR/高级颜色；驱动/远程会话不支持时自动回退到原 GDI 主屏逻辑。`display.json` 改为按显示路径记录（兼容旧版单屏格式）。
 - 进程卡：实时列表，每行「加入白名单」链接（点了立刻写入并恢复该进程）。
 - 规则卡：白名单/黑名单文本框 + 添加…（进程多选/搜索/exe 文件选择，即写即生效）+ 移除…（勾选现有规则删除）+ 补齐推荐白名单 + 保存并应用规则（黑名单新增/变更先弹确认）。
-- **检查更新（v0.11.0）**：底部版本行加「检查更新」链接（托盘右键菜单也有「检查更新…」），启动 6 秒后还会静默检查一次（每 24 小时最多一次，`Settings.LastUpdateCheckUnix`）。检查请求 `api.github.com/repos/choksta/EnergyStarNext/releases/latest`（`Updater.cs`，纯解析 `ParseReleaseJson` 有自检）；有新版本时弹 `UpdateDialog`：更新说明（可滚动）、发布时间、安装包名与大小，按钮「下载安装包」→ 下载到 `%LOCALAPPDATA%\EnergyStarNext\updates\`（进度条、按资产大小校验，不符即删除返错）→ 变「运行安装包」→ 启动 Setup 并 `RequestExit()` 优雅退出（Setup 的 `PrepareToInstall` 也会调 `--exit` 兜底）；「打开发布页」用默认浏览器打开 Release 页。下载中关闭弹窗会取消下载（`.part` 清理）。
+- **检查更新（v0.11.0）**：底部版本行加「检查更新」链接（托盘右键菜单也有「检查更新…」），启动 6 秒后还会静默检查一次（每 24 小时最多一次，`Settings.LastUpdateCheckUnix`）。检查请求 `api.github.com/repos/choksta/EnergyStarNext/releases/latest`（`Updater.cs`，纯解析 `ParseReleaseJson` 有自检）；有新版本时弹 `UpdateDialog`：更新说明（可滚动）、发布时间、安装包名与大小，按钮「下载安装包」→ 下载到 `%LOCALAPPDATA%\EnergyStarNext\updates\`（进度条、按资产大小校验，不符即删除返错）→ 变「运行安装包」→ 启动 Setup 并 `RequestExit()` 优雅退出（Setup 的 `PrepareToInstall` 也会调 `--exit` 兜底）；「打开发布页」用默认浏览器打开 Release 页。下载中可点「取消下载」（弹窗保留并提示「已取消下载。」，可立即重下）或关闭弹窗取消下载（`.part` 清理）。
 - 托盘：三态图标（运行绿 / 待机灰 / 暂停琥珀），右键原生 `MenuFlyout`，左键唤醒主窗口。弹窗/主界面尺寸 1000×972 逻辑像素（新增开关行后加高）。**菜单项必须用 `Command` 绑定**（H.NotifyIcon 默认 `ContextMenuMode.PopupMenu` 转成系统原生弹出菜单，只执行 `Command`、不触发 `Click`）；勾选状态由 `UpdateTray()` 里的 `SyncMenu()` 同步（`MenuFlyout.Opening` 在该模式下不会触发）。
 - 电源事件：隐藏顶层窗口收 `WM_POWERBROADCAST`（电源状态变化、睡眠恢复、显示器开关），不再轮询；同一个隐藏窗口还监听注册消息 `EnergyStarNext.ExitRequest`，用于 `--exit` 的优雅退出请求。
 

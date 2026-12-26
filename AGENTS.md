@@ -25,7 +25,7 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 - 豁免优先级：黑名单 > 暂停 > 前台组 / 可见窗口 / 音频 / 最近 N 分钟 / 白名单 > 普通后台；只恢复自己压过的（PID + 启动时间 + `throttled.json` 对账）。
 - 能耗账本 `EnergyBook.cs`（核心）：离电每 5 秒采样 `Metrics.Read()` 积分，写 `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`（干跑不记）；A/B 对照实测按「差值 > 2×均差标准误」判可信，`ComputeAbTest` 有自检、旧记录载入时自动重判。同一采样周期还跑 `ProcessEnergyTracker`（进程 CPU 时间 Top 排行，只算 CPU 占用不是瓦数）；`BatteryHealth.Read()` 后台调 `powercfg /batteryreport` 解析容量/循环（`ParseHtml` 有自检）。
 - 持久化统一走 `Storage.WriteAtomic`（临时文件 + `File.Replace` + `.bak`）；解析失败先 `Storage.BackupCorrupt` 再重建，别直接 `File.WriteAllText`。
-- 检查更新在 `Updater.cs`（核心，纯解析 `ParseReleaseJson` / `TryParseTag` / `ParseSha256` 有自检；网络只用 `CheckAsync` / `DownloadInstallerAsync`，仅访问 GitHub Releases API，不需 token；GitHub API 未登录限流 60 次/小时，403 错误要给出可读提示）。发布必须同时上传 `Setup.exe.sha256`，`CheckAsync` 会抓它、`DownloadInstallerAsync` 校验 SHA-256（缺失则退回大小校验并在界面写明）。更新弹窗 `UpdateDialog` 与 `AddDialog`/`ConfirmDialog` 一样受“WinUI 同时只能开一个 ContentDialog”约束；`OnUpdatePrimary` 始终 `args.Cancel = true` 由代码控制关闭（下载完改按钮为「运行安装包」，点击后启动 Setup 再 `RequestExit()`）；下载中 Secondary 按钮变「取消下载」取消 CTS。自动检查受 `Settings.AutoCheckUpdates` 控制，只改按钮文字 + InfoBar，不自动弹窗；更新说明用 `MarkdownLite.ToPlainText` 清洗。
+- 检查更新在 `Updater.cs`（核心，纯解析 `ParseReleaseJson` / `TryParseTag` / `ParseSha256` 有自检；网络只用 `CheckAsync` / `DownloadInstallerAsync`，仅访问 GitHub Releases API，不需 token；GitHub API 未登录限流 60 次/小时，403 错误要给出可读提示）。发布必须同时上传 `Setup.exe.sha256`，`CheckAsync` 会抓它、`DownloadInstallerAsync` 校验 SHA-256（缺失则退回大小校验并在界面写明）。更新弹窗 `UpdateDialog` 与 `AddDialog`/`ConfirmDialog` 一样受“WinUI 同时只能开一个 ContentDialog”约束；`OnUpdatePrimary` 始终 `args.Cancel = true` 由代码控制关闭（下载完改按钮为「运行安装包」，点击后启动 Setup 再 `RequestExit()`）；下载中 Secondary 按钮变「取消下载」并 `args.Cancel = true` 保持弹窗打开（取消后提示「已取消下载。」、按钮恢复、`.part` 已删；漏了这个 Cancel 弹窗会被直接关掉）。自动检查受 `Settings.AutoCheckUpdates` 控制，只改按钮文字 + InfoBar，不自动弹窗；更新说明用 `MarkdownLite.ToPlainText` 清洗。
 - 改核心逻辑后跑 selftest；同步 `CHANGELOG.md` 当前版本段与 README 里的版本号 / 路径。
 - `.workbuddy/`、`release/`、`battery-report.html` 已在 `.gitignore`，别提交。
 
@@ -39,5 +39,5 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 
 ## 当前状态
 
-- v0.12.0 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.12.0（原子写+备份、更新 SHA-256、自动检查开关、进程能耗排行、电池健康、导出报告、托盘/弹窗打磨、清理 legacy）
+- v0.12.1 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.12.1（修复更新弹窗「取消下载」误关弹窗；v0.12.0 内容：原子写+备份、更新 SHA-256、自动检查开关、进程能耗排行、电池健康、导出报告、托盘/弹窗打磨、清理 legacy）
 - 仅 x64；HDR 下刷新率未实测；Setup 未签名；检查更新支持手动/每 24h 静默查询 + 下载安装包并运行安装向导（不静默后台安装）；无 GitHub Actions

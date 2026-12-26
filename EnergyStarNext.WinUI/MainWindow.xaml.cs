@@ -844,6 +844,7 @@ public sealed partial class MainWindow : Window
     {
         if (_downloadBusy)
         {
+            args.Cancel = true; // 取消下载时保持弹窗打开，显示“已取消下载”
             try { _downloadCts?.Cancel(); } catch { }
             UpdateHint.Text = "正在取消下载…";
             return;
