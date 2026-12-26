@@ -34,6 +34,26 @@ public partial class App : Application
             return;
         }
 
+        // --check-update：命令行检查一次更新并打印结果（不启动界面；exit code 0=检查成功，1=检查失败）
+        if (cmd.Contains("--check-update"))
+        {
+            var ver = typeof(App).Assembly.GetName().Version ?? new Version(0, 0, 0);
+            var cur = new Version(ver.Major, ver.Minor, Math.Max(ver.Build, 0));
+            var r = Task.Run(() => Updater.CheckAsync(cur)).GetAwaiter().GetResult();
+            if (!r.Ok)
+            {
+                Console.WriteLine("update check failed: " + r.Error);
+                Environment.ExitCode = 1;
+            }
+            else
+            {
+                Console.WriteLine($"current=v{r.Current} latest=v{r.Latest} hasUpdate={r.HasUpdate} asset={r.AssetName} size={r.AssetSize} release={r.ReleaseUrl}");
+                Environment.ExitCode = 0;
+            }
+            Exit();
+            return;
+        }
+
         // --exit：请正在运行的实例优雅退出（还原节流与刷新率），供安装器 / 升级脚本在覆盖前调用
         if (cmd.Contains("--exit"))
         {

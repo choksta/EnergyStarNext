@@ -45,6 +45,14 @@ public sealed partial class MainWindow : Window
     private bool _addingToWhitelist;
     private bool _removingFromWhitelist;
     private List<string>? _pendingBlacklist; // 黑名单确认要等“添加”弹窗关掉之后再弹，WinUI 同时只能开一个 ContentDialog
+    // 检查更新状态
+    private bool _updateBusy;
+    private bool _updateDialogOpen;
+    private bool _downloadBusy;
+    private bool _launchingInstaller;
+    private UpdateInfo? _updateInfo;
+    private CancellationTokenSource? _downloadCts;
+    private string _installerPath = "";
 
     public MainWindow() : this(Settings.Load()) { }
 
@@ -95,6 +103,7 @@ public sealed partial class MainWindow : Window
     {
         if (!_built) return;
         if (!_sizedForDpi && Root.XamlRoot != null) { _sizedForDpi = true; SizeAndCenter(); }
+        if (!_ctl.Settings.DryRun) _ = AutoCheckUpdatesAsync();
         if (_ctl.Settings.FirstRunDone) return;
         DispatcherQueue.TryEnqueue(async () => await ShowOnboardingAsync());
     }
@@ -586,5 +595,248 @@ public sealed partial class MainWindow : Window
         box.Text = string.Join(Environment.NewLine, kept);
         _ctl.SaveRules(WhitelistBox.Text, BlacklistBox.Text);
         ShowInfo($"已从{(_removingFromWhitelist ? "白名单" : "黑名单")}移除：{string.Join("、", names)}");
+    }
+
+    // --- 检查更新 ---
+
+    private static Version CurrentVersion
+    {
+        get
+        {
+            var v = typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0);
+            return new Version(v.Major, v.Minor, Math.Max(v.Build, 0));
+        }
+    }
+
+    private void OnCheckUpdateClick(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(silent: false);
+
+    internal void CheckUpdateFromTray()
+    {
+        ShowFromTray();
+        _ = CheckForUpdatesAsync(silent: false);
+    }
+
+    /// <summary>启动后静默检查：每 24 小时最多一次；有新版本时只改按钮文字并提示，不打扰。</summary>
+    private async Task AutoCheckUpdatesAsync()
+    {
+        try
+        {
+            await Task.Delay(6000);
+            if (_ctl.Settings.DryRun || !_ctl.Settings.FirstRunDone || _updateDialogOpen || _updateBusy) return;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (now - _ctl.Settings.LastUpdateCheckUnix < 86400) return;
+            await CheckForUpdatesAsync(silent: true);
+        }
+        catch (Exception ex) { Log.Info("auto update check failed: " + ex.Message); }
+    }
+
+    private async Task CheckForUpdatesAsync(bool silent)
+    {
+        if (_updateBusy) return;
+        _updateBusy = true;
+        if (!silent)
+        {
+            CheckUpdateButton.Content = "正在检查…";
+            CheckUpdateButton.IsEnabled = false;
+            ShowInfo("正在向 GitHub 检查最新版本…", InfoBarSeverity.Informational);
+        }
+        try
+        {
+            var r = await Updater.CheckAsync(CurrentVersion);
+            Log.Info($"update check ({(silent ? "auto" : "manual")}): current={r.Current} latest={r.Latest} hasUpdate={r.HasUpdate} ok={r.Ok} err={r.Error}");
+            if (r.Ok)
+            {
+                _ctl.Settings.LastUpdateCheckUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                _ctl.Settings.Save();
+            }
+            if (!r.Ok)
+            {
+                CheckUpdateButton.Content = "检查更新";
+                if (!silent) ShowInfo("检查更新失败：" + r.Error, InfoBarSeverity.Error);
+                return;
+            }
+            if (r.HasUpdate)
+            {
+                CheckUpdateButton.Content = $"有新版本 v{r.Latest}";
+                if (silent)
+                    ShowInfo($"发现新版本 v{r.Latest}（当前 v{r.Current}），点底部「检查更新」查看", InfoBarSeverity.Informational);
+                else
+                    await ShowUpdateDialogAsync(r);
+            }
+            else
+            {
+                CheckUpdateButton.Content = "检查更新";
+                if (!silent)
+                {
+                    string extra = r.Latest.Length > 0 && r.Latest != r.Current ? $"（GitHub 最新发布 v{r.Latest}）" : "";
+                    ShowInfo($"当前已是最新版本 v{r.Current}{extra}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Info("update check error: " + ex.Message);
+            CheckUpdateButton.Content = "检查更新";
+            if (!silent) ShowInfo("检查更新失败：" + ex.Message, InfoBarSeverity.Error);
+        }
+        finally
+        {
+            _updateBusy = false;
+            CheckUpdateButton.IsEnabled = true;
+        }
+    }
+
+    private async Task ShowUpdateDialogAsync(UpdateInfo r)
+    {
+        if (_updateDialogOpen) return;
+        _updateDialogOpen = true;
+        _updateInfo = r;
+        _installerPath = "";
+        _downloadBusy = false;
+        _launchingInstaller = false;
+
+        string sizeTxt = r.AssetSize > 0 ? $"{r.AssetSize / 1048576.0:0.0} MB" : "大小未知";
+        string dateTxt = r.PublishedAt.Length >= 10 ? r.PublishedAt[..10] : "";
+        UpdateHeadline.Text = $"发现新版本 v{r.Latest}（当前 v{r.Current}）";
+        UpdateMeta.Text = string.Join(" · ", new[]
+        {
+            dateTxt.Length > 0 ? $"发布于 {dateTxt}" : "",
+            r.AssetUrl.Length > 0 ? $"安装包 {r.AssetName}（{sizeTxt}）" : "未找到安装包资产，可前往发布页下载",
+        }.Where(s => s.Length > 0));
+        UpdateNotes.Text = r.Notes.Length > 0 ? r.Notes : "（这个版本没有填写更新说明）";
+        UpdateHint.Text = "升级会保留现有配置与白/黑名单；安装程序会先让当前实例优雅退出（还原节流与刷新率）再覆盖安装。";
+        UpdateProgress.Visibility = Visibility.Collapsed;
+        UpdateProgress.IsIndeterminate = false;
+        UpdateProgress.Value = 0;
+        UpdateDialog.PrimaryButtonText = r.AssetUrl.Length > 0 ? "下载安装包" : "";
+        UpdateDialog.SecondaryButtonText = "打开发布页";
+        UpdateDialog.IsPrimaryButtonEnabled = r.AssetUrl.Length > 0;
+        UpdateDialog.IsSecondaryButtonEnabled = r.ReleaseUrl.Length > 0;
+        UpdateDialog.XamlRoot = Root.XamlRoot;
+        try
+        {
+            await UpdateDialog.ShowAsync();
+        }
+        catch (Exception ex) { Log.Info("update dialog failed: " + ex.Message); }
+        finally
+        {
+            try { _downloadCts?.Cancel(); } catch { }
+            try { _downloadCts?.Dispose(); } catch { }
+            _downloadCts = null;
+            _downloadBusy = false;
+            _updateDialogOpen = false;
+        }
+    }
+
+    private async void OnUpdatePrimary(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        args.Cancel = true; // 弹窗由我们控制何时关闭（下载中不关，下载完换成“运行安装包”）
+        if (_updateInfo == null || _launchingInstaller || _downloadBusy) return;
+        if (_installerPath.Length > 0 && File.Exists(_installerPath))
+        {
+            LaunchInstaller();
+            return;
+        }
+        await StartDownloadAsync(_updateInfo);
+    }
+
+    private void OnUpdateSecondary(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        string url = _updateInfo?.ReleaseUrl ?? "";
+        if (url.Length == 0) url = Updater.ReleasesPage;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex) { Log.Info("open release page failed: " + ex.Message); }
+    }
+
+    private void OnUpdateClosing(ContentDialog sender, ContentDialogClosingEventArgs args)
+    {
+        if (_downloadBusy) { try { _downloadCts?.Cancel(); } catch { } }
+    }
+
+    private async Task StartDownloadAsync(UpdateInfo info)
+    {
+        if (_downloadBusy || info.AssetUrl.Length == 0) return;
+        _downloadBusy = true;
+        var cts = new CancellationTokenSource();
+        _downloadCts = cts;
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EnergyStarNext", "updates");
+        string safeName = Path.GetFileName(info.AssetName);
+        if (safeName.Length == 0 || !safeName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            safeName = $"EnergyStarNext-Setup-{info.Latest}.exe";
+        string dest = Path.Combine(dir, safeName);
+
+        UpdateDialog.IsPrimaryButtonEnabled = false;
+        UpdateDialog.IsSecondaryButtonEnabled = false;
+        UpdateProgress.Visibility = Visibility.Visible;
+        UpdateProgress.IsIndeterminate = info.AssetSize <= 0;
+        UpdateProgress.Value = 0;
+        UpdateHint.Text = "正在下载安装包…";
+
+        var progress = new Progress<(long Done, long Total)>(p =>
+        {
+            if (!_downloadBusy || !ReferenceEquals(_downloadCts, cts)) return;
+            if (p.Total > 0)
+            {
+                double pct = Math.Clamp(p.Done * 100.0 / p.Total, 0, 100);
+                UpdateProgress.IsIndeterminate = false;
+                UpdateProgress.Value = pct;
+                UpdateHint.Text = $"正在下载安装包… {p.Done / 1048576.0:0.0} / {p.Total / 1048576.0:0.0} MB（{pct:0}%）";
+            }
+            else
+            {
+                UpdateHint.Text = $"正在下载安装包… 已下载 {p.Done / 1048576.0:0.0} MB";
+            }
+        });
+
+        bool ok = await Updater.DownloadInstallerAsync(info.AssetUrl, dest, info.AssetSize, progress, cts.Token);
+        if (!ReferenceEquals(_downloadCts, cts)) return; // 弹窗已关闭/重开，旧任务结果不再碰界面
+        _downloadBusy = false;
+        if (cts.IsCancellationRequested)
+        {
+            UpdateProgress.Visibility = Visibility.Collapsed;
+            UpdateDialog.PrimaryButtonText = "下载安装包";
+            UpdateDialog.IsPrimaryButtonEnabled = info.AssetUrl.Length > 0;
+            UpdateDialog.IsSecondaryButtonEnabled = info.ReleaseUrl.Length > 0;
+            UpdateHint.Text = "已取消下载。";
+            return;
+        }
+        if (!ok)
+        {
+            UpdateProgress.Visibility = Visibility.Collapsed;
+            UpdateHint.Text = "下载失败（网络中断、文件大小校验不一致，或 GitHub 无法访问）。可以重试，或点「打开发布页」手动下载。";
+            UpdateDialog.PrimaryButtonText = "重试下载";
+            UpdateDialog.IsPrimaryButtonEnabled = true;
+            UpdateDialog.IsSecondaryButtonEnabled = true;
+            Log.Info("update: download failed");
+            return;
+        }
+        _installerPath = dest;
+        UpdateProgress.Visibility = Visibility.Collapsed;
+        UpdateDialog.PrimaryButtonText = "运行安装包";
+        UpdateDialog.IsPrimaryButtonEnabled = true;
+        UpdateDialog.IsSecondaryButtonEnabled = true;
+        UpdateHint.Text = "下载完成并已校验文件大小。点「运行安装包」开始升级：会先退出当前程序，再自动覆盖安装（保留配置与规则）。\n如果 SmartScreen 提示“未知发布者”：安装包未签名，属预期，点「更多信息 → 仍要运行」即可。";
+        Log.Info("update: downloaded " + dest);
+    }
+
+    private void LaunchInstaller()
+    {
+        if (_launchingInstaller) return;
+        _launchingInstaller = true;
+        Log.Info("update: launching installer " + _installerPath);
+        try
+        {
+            Process.Start(new ProcessStartInfo(_installerPath) { UseShellExecute = true });
+            _ctl.RequestExit();
+        }
+        catch (Exception ex)
+        {
+            _launchingInstaller = false;
+            _installerPath = "";
+            UpdateDialog.PrimaryButtonText = "重试下载";
+            UpdateDialog.IsPrimaryButtonEnabled = true;
+            UpdateHint.Text = "无法启动安装包：" + ex.Message + "。可以点「打开发布页」手动下载。";
+            Log.Info("update: launch installer failed: " + ex.Message);
+        }
     }
 }

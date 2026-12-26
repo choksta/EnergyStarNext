@@ -159,8 +159,11 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock x:Name="FooterText" Text="EnergyStar Next"
-                           Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" Margin="0,2,0,0">
+                    <TextBlock x:Name="FooterText" Text="EnergyStar Next" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" />
+                    <HyperlinkButton x:Name="CheckUpdateButton" Content="检查更新" Click="OnCheckUpdateClick" Padding="6,2" VerticalAlignment="Center"
+                                     ToolTipService.ToolTip="向 GitHub 查询最新版本（只访问 api.github.com，不携带任何设备信息）" />
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
 
@@ -217,6 +220,19 @@
                 <TextBlock x:Name="EnergyHistoryText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" />
                 <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="12"
                            Text="口径：耗电来自电池固件读数（root\WMI BatteryStatus 的放电功率），每 5 秒采样积分，误差几个百分点；「约省」= 当日耗电 × 最近一次可靠对照实测的差值比例，没有可靠实测就不推算。对照实测=同一台机、离电下「节能生效」与「全部暂停」各 3 分钟的平均放电功率之差，受后台负载影响，仅供参考。" />
+            </StackPanel>
+        </ContentDialog>
+
+        <ContentDialog x:Name="UpdateDialog" Title="检查更新" CloseButtonText="关闭" DefaultButton="Primary" SecondaryButtonText="打开发布页"
+                       PrimaryButtonClick="OnUpdatePrimary" SecondaryButtonClick="OnUpdateSecondary" Closing="OnUpdateClosing">
+            <StackPanel Spacing="10" MinWidth="460" MaxWidth="560">
+                <TextBlock x:Name="UpdateHeadline" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                <TextBlock x:Name="UpdateMeta" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+                <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                    <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" LineHeight="20" />
+                </ScrollViewer>
+                <ProgressBar x:Name="UpdateProgress" Visibility="Collapsed" />
+                <TextBlock x:Name="UpdateHint" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
             </StackPanel>
         </ContentDialog>
 

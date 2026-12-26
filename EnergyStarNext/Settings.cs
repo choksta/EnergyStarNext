@@ -16,6 +16,8 @@ internal sealed class Settings
     public List<string> Blacklist { get; set; } = new();
     public bool FirstRunDone { get; set; } = false;
     public bool TrayHintShown { get; set; } = false;
+    /// <summary>上次成功检查更新的 Unix 秒（自动检查每 24 小时最多一次）。</summary>
+    public long LastUpdateCheckUnix { get; set; } = 0;
 
     [JsonIgnore] public bool DryRun { get; set; }
 

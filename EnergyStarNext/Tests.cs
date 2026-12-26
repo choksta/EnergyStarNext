@@ -121,6 +121,35 @@ internal static class Tests
         }
         finally { try { File.Delete(tmpBook); } catch { } }
 
+        // 5d. 检查更新：版本号解析与 Release JSON 解析（纯逻辑，不联网）
+        Check(Updater.TryParseTag("v0.11.0", out var tv1) && tv1 == new Version(0, 11, 0), "update: parse tag v0.11.0");
+        Check(Updater.TryParseTag("0.10", out var tv2) && tv2 == new Version(0, 10, 0), "update: parse short tag 0.10");
+        Check(Updater.TryParseTag("v1.2.3-beta.1", out var tv3) && tv3 == new Version(1, 2, 3), "update: parse prerelease tag ignores suffix");
+        Check(!Updater.TryParseTag("not-a-version", out _) && !Updater.TryParseTag("", out _), "update: reject invalid tags");
+        Check(Updater.FormatVersion(new Version(0, 11, 0, 0)) == "0.11.0", "update: format 4-part assembly version to 3 parts");
+
+        const string relJson = """
+        {"tag_name":"v0.11.0","html_url":"https://github.com/choksta/EnergyStarNext/releases/tag/v0.11.0",
+         "body":"更新说明\r\n第二行","published_at":"2026-12-27T01:00:00Z","prerelease":false,"draft":false,
+         "assets":[
+           {"name":"EnergyStarNext-v0.11.0-win-x64.zip","size":123,"browser_download_url":"https://example.com/a.zip"},
+           {"name":"EnergyStarNext-Setup-0.11.0.exe","size":10680000,"browser_download_url":"https://example.com/setup.exe"}
+         ]}
+        """;
+        var u1 = Updater.ParseReleaseJson(relJson, new Version(0, 10, 0));
+        Check(u1.Ok && u1.HasUpdate && u1.Latest == "0.11.0" && u1.Current == "0.10.0", "update: newer release detected");
+        Check(u1.AssetName == "EnergyStarNext-Setup-0.11.0.exe" && u1.AssetSize == 10680000 && u1.AssetUrl == "https://example.com/setup.exe",
+            "update: prefers Setup exe asset with size + url");
+        Check(u1.Notes == "更新说明\n第二行" && u1.ReleaseUrl.EndsWith("/tag/v0.11.0"), "update: notes normalized and release url kept");
+        var u2 = Updater.ParseReleaseJson(relJson, new Version(0, 11, 0));
+        Check(u2.Ok && !u2.HasUpdate, "update: same version is not an update");
+        var uPre = Updater.ParseReleaseJson(relJson.Replace("\"prerelease\":false", "\"prerelease\":true"), new Version(0, 10, 0));
+        Check(uPre.Ok && !uPre.HasUpdate, "update: prerelease never offered as update");
+        var uZip = Updater.ParseReleaseJson(relJson.Replace("EnergyStarNext-Setup-0.11.0.exe", "other.bin"), new Version(0, 10, 0));
+        Check(uZip.Ok && uZip.AssetName.EndsWith(".zip") && uZip.AssetSize == 123, "update: falls back to zip asset when Setup missing");
+        var uErr = Updater.ParseReleaseJson("{\"message\":\"API rate limit exceeded\"}", new Version(0, 10, 0));
+        Check(!uErr.Ok && uErr.Error.Contains("API rate limit exceeded"), "update: API error message surfaces");
+
         // 6. 结构体与常量（Win32 契约）
         Check(Native.ProcessPowerThrottling == 4, "ProcessPowerThrottling == 4");
         Check(Native.THROTTLING_EXECUTION_SPEED == 0x1 && Native.THROTTLING_IGNORE_TIMER_RESOLUTION == 0x4, "throttling flags");

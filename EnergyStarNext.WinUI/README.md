@@ -1,4 +1,4 @@
-# EnergyStar Next v0.10.0（WinUI 3 / Fluent 版）
+# EnergyStar Next v0.11.0（WinUI 3 / Fluent 版）
 
 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / Settings / Native / Tests 等）。
 
@@ -19,9 +19,9 @@ release\EnergyStarNext-Setup-0.9.0.exe
 - 重新发版：改 `EnergyStarNext.WinUI.csproj` 的 `<Version>` 后运行 `scripts\release.ps1`，一条流水线完成 publish → selftest → 同步 dist（附带安装脚本）→ `release\...zip` + `.sha256` → 用 Inno Setup（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`，winget 装 `JRSoftware.InnoSetup`）自动同步 `.iss` 版本号并编出 `Setup.exe`；没有 ISCC 则跳过安装包。
 - 单实例：重复启动只会把已有窗口拉到前台（命名 Mutex + FindWindow）。
 - 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
-- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（46 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）。
+- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（58 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）/ `--check-update`（检查一次更新并打印结果，退出码 0=成功）。
 
-## 功能（v0.10.0）
+## 功能（v0.11.0）
 
 - **Mica 背景 + 自定义标题栏**，按 `XamlRoot.RasterizationScale` 居中定尺寸（1000×940 逻辑像素）。
 - 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（当前放电功率 W / 本次电池已耗 mWh / 本次已压后台 CPU 秒数 / 主屏刷新率 Hz）+ 「能耗详情」按钮 + 暂停/恢复按钮。
@@ -34,6 +34,7 @@ release\EnergyStarNext-Setup-0.9.0.exe
 - **多屏 / HDR 友好的刷新率切换**：`DisplayPower` 改用 DisplayConfig（`QueryDisplayConfig` / `SetDisplayConfig`），对每条活动显示路径单独改 `refreshRate`，只动刷新率这一项、不重置 HDR/高级颜色；驱动/远程会话不支持时自动回退到原 GDI 主屏逻辑。`display.json` 改为按显示路径记录（兼容旧版单屏格式）。
 - 进程卡：实时列表，每行「加入白名单」链接（点了立刻写入并恢复该进程）。
 - 规则卡：白名单/黑名单文本框 + 添加…（进程多选/搜索/exe 文件选择，即写即生效）+ 移除…（勾选现有规则删除）+ 补齐推荐白名单 + 保存并应用规则（黑名单新增/变更先弹确认）。
+- **检查更新（v0.11.0）**：底部版本行加「检查更新」链接（托盘右键菜单也有「检查更新…」），启动 6 秒后还会静默检查一次（每 24 小时最多一次，`Settings.LastUpdateCheckUnix`）。检查请求 `api.github.com/repos/choksta/EnergyStarNext/releases/latest`（`Updater.cs`，纯解析 `ParseReleaseJson` 有自检）；有新版本时弹 `UpdateDialog`：更新说明（可滚动）、发布时间、安装包名与大小，按钮「下载安装包」→ 下载到 `%LOCALAPPDATA%\EnergyStarNext\updates\`（进度条、按资产大小校验，不符即删除返错）→ 变「运行安装包」→ 启动 Setup 并 `RequestExit()` 优雅退出（Setup 的 `PrepareToInstall` 也会调 `--exit` 兜底）；「打开发布页」用默认浏览器打开 Release 页。下载中关闭弹窗会取消下载（`.part` 清理）。
 - 托盘：三态图标（运行绿 / 待机灰 / 暂停琥珀），右键原生 `MenuFlyout`，左键唤醒主窗口。
 - 电源事件：隐藏顶层窗口收 `WM_POWERBROADCAST`（电源状态变化、睡眠恢复、显示器开关），不再轮询；同一个隐藏窗口还监听注册消息 `EnergyStarNext.ExitRequest`，用于 `--exit` 的优雅退出请求。
 
@@ -61,7 +62,7 @@ release\EnergyStarNext-Setup-0.9.0.exe
 - 安装目录名带空格（`Programs\EnergyStar Next`）：v0.6 及之前的用户升级后会装到新目录，旧目录（`Programs\EnergyStarNext`）可手动删除。原因是本机曾出现 Inno 往旧目录替换 `EnergyStarNext.exe` 时持续报 MoveFile 5（换任何新目录都成功，且 360 安全卫士在运行，未能进一步定位）。
 - 安装器不再使用 Inno 的 `AppMutex`（它在 `PrepareToInstall` 之前检查，静默安装会直接中止）；关闭运行中实例由 `[Code]` 的 `PrepareToInstall → StopRunningApp` 负责。
 - 能耗数字来自电池固件读数（放电功率约 0.1–0.5 W 步进、几秒更新），5 秒采样积分误差几个百分点，不是电表级；「约省」只在做过且可信的 A/B 对照后才推算，受当时后台负载影响，仅供参考；A/B 实测需离电（插电时放电功率为 0）。
-- 没有自动更新（没有更新服务器/发布渠道），也不使用 GitHub Actions：构建 / 自检 / 打包 / 发布全部由本机 `scripts\release.ps1` 完成（需要 .NET 10 SDK + Inno Setup 6）；`scripts\sign.ps1` 是可选签名脚本（需 PFX 证书与 signtool，未提供时跳过）；`Setup.exe` 默认未签名（首次运行可能被 SmartScreen 提示“未知发布者”）。
+- **检查更新只做“检查 + 一键下载安装包 + 打开安装向导”**：不静默自动安装、不做后台差分更新、不做代码签名校验（仅按 GitHub Release 资产大小校验）；也不使用 GitHub Actions：构建 / 自检 / 打包 / 发布全部由本机 `scripts\release.ps1` 完成（需要 .NET 10 SDK + Inno Setup 6）；`scripts\sign.ps1` 是可选签名脚本（需 PFX 证书与 signtool，未提供时跳过）；`Setup.exe` 默认未签名（首次运行可能被 SmartScreen 提示“未知发布者”）。
 - `..\EnergyStarNext\` 里保留上一代 WinForms 界面文件作参考，不再是入口。
 
 ## 许可

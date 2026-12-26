@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.0 — 2026-12-27
+
+- **检查更新**：新增核心 `Updater.cs`（`TryParseTag` / `ParseReleaseJson` 为纯函数，可自检）：请求 GitHub `releases/latest`，比较 `tag_name`（忽略预发布/草稿与 `-beta` 后缀）与当前程序集版本；从资产中优先选 `EnergyStarNext-Setup-*.exe`，没有则退到 zip；记录发布说明、发布时间、资产大小与下载地址。错误（限流 403/429、404、超时 12s、网络异常）均转成可读中文提示，不抛异常。
+- **界面上**：底部版本行新增「检查更新」链接，托盘右键菜单新增「检查更新…」。启动 6 秒后静默检查一次（每 24 小时最多一次，`Settings.LastUpdateCheckUnix`）；有新版本时按钮文字变为「有新版本 vX.Y.Z」并弹 InfoBar，不自动弹窗；手动点击则弹 `UpdateDialog`：新版本号/当前版本、发布日期、安装包名与大小、更新说明（可滚动）、以及「下载安装包 / 打开发布页 / 关闭」。
+- **一键下载安装包**：`Updater.DownloadInstallerAsync` 流式下载到 `%LOCALAPPDATA%\EnergyStarNext\updates\`（先写 `.part`，按 Release 资产 `size` 校验，不一致即删除报错），弹窗内显示进度百分比与 MB；下载完主按钮变「运行安装包」，启动 Setup 并调用 `RequestExit()` 优雅退出（安装器 `PrepareToInstall` 本身也会 `--exit` 兜底）；取消/关闭弹窗会取消下载并清掉 `.part`。备注：安装包未签名，弹窗中明确提示 SmartScreen 属预期。
+- **CLI**：新增 `--check-update`（检查一次并打印 `current=… latest=… hasUpdate=… asset=…`，退出码 0=成功），便于脚本/排障。
+- **自检**：46 → 58 项（新增 12 项：tag 解析、短 tag、预发布后缀、非法 tag、格式化、更新检测、Setup 资产优先、notes 规范化、同版本非更新、预发布不提示、zip 回退、API 错误透出）。
+- 说明：本轮实现后未逐按钮点测更新弹窗（按用户要求停止界面点测）；`--check-update` 联网实测通过（`current=v0.11.0 latest=v0.10.0`），自动检查实测生效且不弹窗（仅改按钮文字）。
+
 ## v0.10.0 — 2026-12-27
 
 - **能耗账本（实测，常驻）**：新增 `EnergyBook.cs`（核心）：`TrayController` 每 5 秒用 `Metrics.Read()` 读 `root\WMI BatteryStatus`（PowerOnline / DischargeRate / RemainingCapacity + BatteryFullChargedCapacity），离电时积分得耗电 mWh，记录本次电池会话（时长 / mWh / 占电池容量 % / 平均 W）与每日汇总（耗电 mWh / 离电时长 / 节流覆盖时长，保留 14 天），写 `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`（干跑不记账）。状态卡「证据」行改为：当前放电 W · 本次电池已耗 mWh · 本次已压后台 CPU s · 主屏 Hz。

@@ -5,7 +5,7 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 ## 怎么跑
 
 - 构建（x64，需 .NET 10 SDK）：`dotnet build EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Debug -p:Platform=x64`
-- 自检：`EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --selftest`（46 项，退出码 0）
+- 自检：`EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --selftest`（58 项，退出码 0）；`--check-update` 可实测 GitHub 检查更新（退出码 0=成功）
 - 干跑看会压谁：同上的 exe 加 `--dry-run --once --battery`（不改任何东西）
 - 发布：改 `EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj` 的 `<Version>` → `powershell -ExecutionPolicy Bypass -File scripts\release.ps1`（publish → selftest → dist → zip → Inno Setup 编 Setup → `release\`）；**不用 GitHub Actions**（仓库 Actions 已关闭）
 - 安装器：`installer\EnergyStarNext.iss`（Inno Setup 6，`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`）。`DefaultDirName` 是 `{autopf}\EnergyStar Next`（带空格，别改回 `EnergyStarNext`：本机 Inno 往旧目录覆盖 exe 恒报 MoveFile 5）
@@ -22,6 +22,7 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 - 安装器**不要设 `AppMutex`**（Inno 在 `PrepareToInstall` 之前检查，静默安装会中止 exit 1）；关闭运行中实例由 `[Code] PrepareToInstall → StopRunningApp` 调 `--exit`，等不到再 taskkill。`{app}` 常量在 `InitializeSetup` 里不可展开。
 - 豁免优先级：黑名单 > 暂停 > 前台组 / 可见窗口 / 音频 / 最近 N 分钟 / 白名单 > 普通后台；只恢复自己压过的（PID + 启动时间 + `throttled.json` 对账）。
 - 能耗账本 `EnergyBook.cs`（核心）：离电每 5 秒采样 `Metrics.Read()` 积分，写 `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`（干跑不记）；A/B 对照实测按「差值 > 2×均差标准误」判可信，`ComputeAbTest` 有自检、旧记录载入时自动重判。
+- 检查更新在 `Updater.cs`（核心，纯解析 `ParseReleaseJson` / `TryParseTag` 有自检；网络只用 `CheckAsync` / `DownloadInstallerAsync`，仅访问 GitHub Releases API，不需 token；GitHub API 未登录限流 60 次/小时，403 错误要给出可读提示）。更新弹窗 `UpdateDialog` 与 `AddDialog`/`ConfirmDialog` 一样受“WinUI 同时只能开一个 ContentDialog”约束；`OnUpdatePrimary` 始终 `args.Cancel = true` 由代码控制关闭（下载完改按钮为「运行安装包」，点击后启动 Setup 再 `RequestExit()`）。自动检查只改按钮文字 + InfoBar，不自动弹窗。
 - 改核心逻辑后跑 selftest；同步 `CHANGELOG.md` 当前版本段与 README 里的版本号 / 路径。
 - `.workbuddy/`、`release/`、`battery-report.html` 已在 `.gitignore`，别提交。
 
@@ -35,5 +36,5 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 
 ## 当前状态
 
-- v0.10.0 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.10.0 （上一版 v0.9.0：https://github.com/choksta/EnergyStarNext/releases/tag/v0.9.0）
-- 仅 x64；HDR 下刷新率未实测；Setup 未签名；无自动更新；无 GitHub Actions
+- v0.11.0 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.11.0
+- 仅 x64；HDR 下刷新率未实测；Setup 未签名；检查更新支持手动/每 24h 静默查询 + 下载安装包并运行安装向导（不静默后台安装）；无 GitHub Actions

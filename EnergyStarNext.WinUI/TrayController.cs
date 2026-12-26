@@ -80,6 +80,7 @@ internal sealed class TrayController : IDisposable
             _win.DispatcherQueue.TryEnqueue(_win.RefreshState);
         })));
         _menu.Items.Add(MenuItem("导出诊断包…", () => _win.RunExportDiagnostics()));
+        _menu.Items.Add(MenuItem("检查更新…", () => _win.CheckUpdateFromTray()));
         _menu.Items.Add(MenuItem("打开日志", OpenLog));
         _menu.Items.Add(new MenuFlyoutSeparator());
         _menu.Items.Add(MenuItem("退出", RequestExit));
