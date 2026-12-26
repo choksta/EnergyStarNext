@@ -67,9 +67,23 @@ internal sealed class TrayController : IDisposable
         // 托盘右键菜单（WinUI MenuFlyout）
         _menu.Items.Add(MenuItem("打开主界面", ShowMain));
         _menu.Items.Add(new MenuFlyoutSeparator());
-        _pauseItem.Click += (_, _) => TogglePause();
-        _acItem.Click += (_, _) => SetThrottleOnAc(!_s.ThrottleOnAc);
-        _rrItem.Click += (_, _) => SetSwitchRefresh(!_s.SwitchRefreshRateOnBattery);
+        // 注意：H.NotifyIcon 默认 ContextMenuMode=PopupMenu，会把 MenuFlyout 转成原生弹出菜单，
+        // 点击时只执行 Command（不触发 Click 事件）——所有托盘菜单项必须用 Command 绑定。
+        _pauseItem.Command = new RelayCommand(() =>
+        {
+            Log.Info("tray menu: 暂停节流");
+            TogglePause();
+        });
+        _acItem.Command = new RelayCommand(() =>
+        {
+            Log.Info("tray menu: 插电时也节流");
+            SetThrottleOnAc(!_s.ThrottleOnAc);
+        });
+        _rrItem.Command = new RelayCommand(() =>
+        {
+            Log.Info("tray menu: 离电自动降刷新率");
+            SetSwitchRefresh(!_s.SwitchRefreshRateOnBattery);
+        });
         _menu.Items.Add(_pauseItem);
         _menu.Items.Add(_acItem);
         _menu.Items.Add(_rrItem);
@@ -84,7 +98,6 @@ internal sealed class TrayController : IDisposable
         _menu.Items.Add(MenuItem("打开日志", OpenLog));
         _menu.Items.Add(new MenuFlyoutSeparator());
         _menu.Items.Add(MenuItem("退出", RequestExit));
-        _menu.Opening += (_, _) => SyncMenu();
 
         // 托盘图标：用 System.Drawing.Icon 直接给 HICON。
         // shortcut: 不走 XAML IconSource（ms-appx 位图在 unpackaged WinUI 3 里会让 H.NotifyIcon 首帧崩），要换动态图标时再处理
@@ -123,9 +136,16 @@ internal sealed class TrayController : IDisposable
 
     private static MenuFlyoutItem MenuItem(string text, Action action)
     {
-        var item = new MenuFlyoutItem { Text = text };
-        item.Click += (_, _) => action();
-        return item;
+        // PopupMenu 模式只认 Command；纯 Click 绑定在托盘菜单里不会触发
+        return new MenuFlyoutItem
+        {
+            Text = text,
+            Command = new RelayCommand(() =>
+            {
+                Log.Info("tray menu: " + text);
+                action();
+            }),
+        };
     }
 
     // --- 窗口按钮与菜单共用 ---
@@ -321,16 +341,18 @@ internal sealed class TrayController : IDisposable
     {
         if (Exiting) return;
         Exiting = true;
-        try { _engine.Dispose(); } catch { }
-        if (!_s.DryRun) { try { _display.Restore(); } catch { } }
-        try { _tray.Dispose(); } catch { }
-        _win.CloseForExit();
+        Log.Info("exit: requested");
+        try { _engine.Dispose(); } catch (Exception ex) { Log.Info("exit: engine dispose failed: " + ex.Message); }
+        if (!_s.DryRun) { try { _display.Restore(); } catch (Exception ex) { Log.Info("exit: display restore failed: " + ex.Message); } }
+        try { _tray.Dispose(); } catch (Exception ex) { Log.Info("exit: tray dispose failed: " + ex.Message); }
+        try { _win.CloseForExit(); } catch (Exception ex) { Log.Info("exit: close failed: " + ex.Message); }
     }
 
     public void UpdateTray()
     {
         string tip = "EnergyStar Next · " + _engine.StatusLine;
         _tray.ToolTipText = tip.Length > 63 ? tip[..63] : tip;
+        SyncMenu();
         ApplyTrayIcon();
     }
 

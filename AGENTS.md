@@ -17,6 +17,7 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 - 发布是 framework-dependent（`WindowsAppSDKSelfContained=false`）：目标机需 .NET 10 桌面运行时 + Windows App Runtime 2.7；csproj 的 `TrimUnusedRuntimeAssets` 删 onnxruntime / DirectML 与其它架构——**别删 `runtimes\win\lib\net9.0\System.Management.dll`**（删了界面构造 FileNotFound）。
 - DisplayConfig：flags 为 `QDC_ONLY_ACTIVE_PATHS` / `QDC_ALL_PATHS` 时 `currentTopologyId` 必须传 `NULL`（`IntPtr.Zero`），否则 `QueryDisplayConfig` 返回 87。结构体尺寸断言在 selftest 里。
 - 托盘图标必须用 `System.Drawing.Icon`（HICON）；XAML `BitmapImage` IconSource 在 unpackaged WinUI 3 下首帧崩（0xc000027b）。
+- 托盘菜单项必须用 `Command` 绑定（`H.NotifyIcon` 默认 `ContextMenuMode.PopupMenu` 把 `MenuFlyout` 转成原生弹出菜单，只执行 `Command`，`Click` 不触发——曾因此点“退出”等所有项无反应）；`ToggleMenuFlyoutItem` 同样用 `Command`，勾选状态在 `UpdateTray()` 调 `SyncMenu()` 同步（该模式下 `MenuFlyout.Opening` 不触发）。
 - 窗口尺寸用 `XamlRoot.RasterizationScale`（`GetDpiForWindow` 激活前误报 96）。
 - 单实例：命名 Mutex `Local\EnergyStarNext.SingleInstance`；`--exit` 广播 `RegisterWindowMessage("EnergyStarNext.ExitRequest")`，由 `PowerNotificationWindow` 接收后走 `TrayController.RequestExit()`。
 - 安装器**不要设 `AppMutex`**（Inno 在 `PrepareToInstall` 之前检查，静默安装会中止 exit 1）；关闭运行中实例由 `[Code] PrepareToInstall → StopRunningApp` 调 `--exit`，等不到再 taskkill。`{app}` 常量在 `InitializeSetup` 里不可展开。
@@ -36,5 +37,5 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 
 ## 当前状态
 
-- v0.11.0 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.11.0
+- v0.11.1 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.11.1（修复托盘菜单点击无反应）
 - 仅 x64；HDR 下刷新率未实测；Setup 未签名；检查更新支持手动/每 24h 静默查询 + 下载安装包并运行安装向导（不静默后台安装）；无 GitHub Actions

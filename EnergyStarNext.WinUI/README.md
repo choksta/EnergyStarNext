@@ -1,4 +1,4 @@
-# EnergyStar Next v0.11.0（WinUI 3 / Fluent 版）
+# EnergyStar Next v0.11.1（WinUI 3 / Fluent 版）
 
 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / EnergyBook / Updater / Settings / Native / Tests 等）。
 
@@ -6,9 +6,9 @@
 
 ```text
 # 方式一（推荐）：安装包，双击即可（无需管理员，装到 %LOCALAPPDATA%\Programs\EnergyStar Next）
-release\EnergyStarNext-Setup-0.11.0.exe
+release\EnergyStarNext-Setup-0.11.1.exe
 
-# 方式二：release\EnergyStarNext-v0.11.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
+# 方式二：release\EnergyStarNext-v0.11.1-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
 
 # 方式三：不安装，直接跑 dist\EnergyStarNext.exe（约 40.6MB，需要系统已安装下面两个运行时）
 ```
@@ -21,7 +21,7 @@ release\EnergyStarNext-Setup-0.11.0.exe
 - 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
 - 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（58 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）/ `--check-update`（检查一次更新并打印结果，退出码 0=成功）。
 
-## 功能（v0.11.0）
+## 功能（v0.11.1）
 
 - **Mica 背景 + 自定义标题栏**，按 `XamlRoot.RasterizationScale` 居中定尺寸（1000×940 逻辑像素）。
 - 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（当前放电功率 W / 本次电池已耗 mWh / 本次已压后台 CPU 秒数 / 主屏刷新率 Hz）+ 「能耗详情」按钮 + 暂停/恢复按钮。
@@ -35,7 +35,7 @@ release\EnergyStarNext-Setup-0.11.0.exe
 - 进程卡：实时列表，每行「加入白名单」链接（点了立刻写入并恢复该进程）。
 - 规则卡：白名单/黑名单文本框 + 添加…（进程多选/搜索/exe 文件选择，即写即生效）+ 移除…（勾选现有规则删除）+ 补齐推荐白名单 + 保存并应用规则（黑名单新增/变更先弹确认）。
 - **检查更新（v0.11.0）**：底部版本行加「检查更新」链接（托盘右键菜单也有「检查更新…」），启动 6 秒后还会静默检查一次（每 24 小时最多一次，`Settings.LastUpdateCheckUnix`）。检查请求 `api.github.com/repos/choksta/EnergyStarNext/releases/latest`（`Updater.cs`，纯解析 `ParseReleaseJson` 有自检）；有新版本时弹 `UpdateDialog`：更新说明（可滚动）、发布时间、安装包名与大小，按钮「下载安装包」→ 下载到 `%LOCALAPPDATA%\EnergyStarNext\updates\`（进度条、按资产大小校验，不符即删除返错）→ 变「运行安装包」→ 启动 Setup 并 `RequestExit()` 优雅退出（Setup 的 `PrepareToInstall` 也会调 `--exit` 兜底）；「打开发布页」用默认浏览器打开 Release 页。下载中关闭弹窗会取消下载（`.part` 清理）。
-- 托盘：三态图标（运行绿 / 待机灰 / 暂停琥珀），右键原生 `MenuFlyout`，左键唤醒主窗口。
+- 托盘：三态图标（运行绿 / 待机灰 / 暂停琥珀），右键原生 `MenuFlyout`，左键唤醒主窗口。**菜单项必须用 `Command` 绑定**（H.NotifyIcon 默认 `ContextMenuMode.PopupMenu` 转成系统原生弹出菜单，只执行 `Command`、不触发 `Click`）；勾选状态由 `UpdateTray()` 里的 `SyncMenu()` 同步（`MenuFlyout.Opening` 在该模式下不会触发）。
 - 电源事件：隐藏顶层窗口收 `WM_POWERBROADCAST`（电源状态变化、睡眠恢复、显示器开关），不再轮询；同一个隐藏窗口还监听注册消息 `EnergyStarNext.ExitRequest`，用于 `--exit` 的优雅退出请求。
 
 ## 行为与配置
