@@ -43,7 +43,7 @@ EnergyStar Next 在电池供电时做三件事，让笔记本续航更长、风�
 
 ### 界面（WinUI 3 / Fluent）
 
-- **状态卡**：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流模式 · 休眠 · 熄屏深档 · 前台应用）+ 证据行（本次已压后台 CPU 秒数 / 当前放电功率 W / 主屏刷新率 Hz）+ 暂停/恢复。
+- **状态卡**：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流模式 · 休眠 · 熄屏深档 · 前台应用）+ 证据行（当前放电功率 W / 本次电池已耗 mWh / 本次已压后台 CPU 秒数 / 主屏刷新率 Hz）+ 「能耗详情」+ 暂停/恢复。
 - **节能开关**：离电节流 / 插电也节流 / 离电自动降刷新率（目标下拉）/ 播放音频的程序不节流 / 开机自动启动。
 - **按钮**：启用休眠（UAC，顺便设离电 15 分钟自动休眠）、导出诊断（zip：配置 + 日志 + 电池报告 + 硬件摘要）、打开日志、退出程序。
 - **进程列表**：实时显示被压进程，每行「加入白名单」一键加白并立刻恢复。
@@ -51,10 +51,19 @@ EnergyStar Next 在电池供电时做三件事，让笔记本续航更长、风�
 - **托盘**：三态图标（绿=离电节流中 / 灰=待机 / 琥珀=已暂停），左键唤醒主窗口，右键原生 `MenuFlyout`。
 - **首次运行引导** + 首次隐藏到托盘的气泡提示。
 
+### 能耗账本与对照实测（v0.10.0）
+
+「能耗详情」弹窗里分两块，**实测**和**推算**分开标，不混在一起：
+
+- **常驻实测账本**（每 5 秒读一次电池固件的放电功率并积分，`root\WMI BatteryStatus`）：本次电池会话时长 / 已耗 mWh（占电池容量 %）/ 平均 W；今日与近 7 天：离电时长、耗电 mWh、节流覆盖时长。完全本地（`%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`），不联网。
+- **A/B 对照实测**（「测一测（约 6 分钟）」，需离电）：自动跑两段各 3 分钟——第 1 段「节能生效」（节流 + 离电刷新率），第 2 段「全部暂停」（刷新率也还原）——比较两段平均放电功率得 **ΔW 与 Δ%（例：19.7 W vs 23.5 W → 省 3.8 W / 16.1%）**，并给出均差的标准误与样本数；差值超过 2 倍标准误才标「可信」，否则写「波动较大，仅供参考」。期间阻止熄屏，接入电源或退出则中止并还原。
+- **「今日约省」** = 今日耗电 mWh × 最近一次可信对照实测的差值比例（并折成约几分钟续航）；没做过对照或结果不可信就显示 `—`，绝不拍脑袋。
+- 明确**不做**：CPU 时间 × 功耗系数的「能耗模型估算」——看着精确，其实没有依据。
+
 ### 其他
 
 - **单实例**（命名 Mutex；重复启动只把已有窗口拉到前台）
-- **命令行**：`--exit`（请运行中的实例优雅退出，安装器升级时会用）、`--selftest`（37 项逻辑自检）、`--dry-run` / `--dry-run --once --battery`（不改任何东西，只看会压谁）
+- **命令行**：`--exit`（请运行中的实例优雅退出，安装器升级时会用）、`--selftest`（46 项逻辑自检）、`--dry-run` / `--dry-run --once --battery`（不改任何东西，只看会压谁）
 - **安装器**：Inno Setup，免管理员装到 `%LOCALAPPDATA%\Programs\EnergyStar Next`，简体中文/英文向导；启动时自动检测 **.NET 10 桌面运行时** 与 **Windows App Runtime 2.7**，缺哪个就询问并自动下载官方安装器补装；升级前调 `--exit` 优雅关闭正在运行的实例
 - **可自定义**：`%APPDATA%\EnergyStarNext\config.json`（白/黑名单支持 `*` `?` 通配与 `//` 注释）
 
@@ -118,7 +127,7 @@ dotnet publish EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Release -p:Pl
 | `--dry-run` | 干跑：不改任何进程、不改刷新率、不写安装项（窗口里可看决策过程） |
 | `--once` | 只跑一轮决策然后退出（配合 `--dry-run` 可看 `[dry] throttle xxx (pid)` 列表） |
 | `--battery` | 配合 `--once`：假设在电池上 |
-| `--selftest` | 逻辑自检（37 项），退出码 0 = 通过 |
+| `--selftest` | 逻辑自检（46 项），退出码 0 = 通过 |
 
 ## 配置与数据
 
@@ -128,6 +137,7 @@ dotnet publish EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Release -p:Pl
 | `%LOCALAPPDATA%\EnergyStarNext\energy.log` | 运行日志（1MB 滚动） |
 | `%LOCALAPPDATA%\EnergyStarNext\throttled.json` | 崩溃对账用（我们压过哪些进程） |
 | `%LOCALAPPDATA%\EnergyStarNext\display.json` | 降刷新率前的原刷新率（按显示路径） |
+| `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json` | 能耗账本：近 14 天每日耗电 mWh / 离电时长 / 节流覆盖时长 + 最近一次 A/B 对照实测结果 |
 | `%LOCALAPPDATA%\EnergyStarNext\diag-*.zip` | 「导出诊断」产物：config + log + 电池报告 + info.txt（CPU/显卡/机型/电池/刷新率/OS） |
 
 ## 项目结构

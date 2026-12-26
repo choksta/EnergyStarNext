@@ -3,6 +3,7 @@ using System.Drawing;
 using System.IO.Compression;
 using System.Windows.Input;
 using H.NotifyIcon;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Win32;
@@ -39,9 +40,16 @@ internal sealed class TrayController : IDisposable
     private bool _trayCreated;
     private bool _lastBattery;
     private bool _disposed;
+    private readonly EnergyBook _energy;
+    private readonly DispatcherQueueTimer _energyTimer;
+    private long _lastEnergyTick;
+    private CancellationTokenSource? _abCts;
 
     public Settings Settings => _s;
     public Engine Engine => _engine;
+    public EnergyBook EnergyBook => _energy;
+    public bool AbTestRunning { get; private set; }
+    public string AbTestStatus { get; private set; } = "";
     public bool Exiting { get; private set; }
 
     public TrayController(MainWindow win, TaskbarIcon tray, Settings settings)
@@ -88,6 +96,13 @@ internal sealed class TrayController : IDisposable
 
         // 用 WM_POWERBROADCAST 事件代替 2 秒轮询；同时订阅显示器开关给熄屏深档用
         _powerWnd = new PowerNotificationWindow(OnPowerEvent, OnDisplayEvent, () => _win.DispatcherQueue.TryEnqueue(RequestExit));
+
+        // 能耗账本：每 5 秒读一次电池放电功率并积分（干跑不记账）
+        _energy = new EnergyBook();
+        _energyTimer = _win.DispatcherQueue.CreateTimer();
+        _energyTimer.Interval = TimeSpan.FromSeconds(5);
+        _energyTimer.Tick += (_, _) => SampleEnergy();
+        _energyTimer.Start();
     }
 
     private static Icon LoadTrayIcon(string file)
@@ -119,6 +134,7 @@ internal sealed class TrayController : IDisposable
     /// <summary>暂停 = 全部放开：停节流 + 还原刷新率；恢复 = 按当前策略重新套用。</summary>
     public void TogglePause()
     {
+        if (AbTestRunning) return; // 对照实测期间由测试流程接管暂停/恢复
         bool pause = !_engine.Paused;
         _engine.SetPaused(pause);
         if (!_s.DryRun)
@@ -377,10 +393,113 @@ internal sealed class TrayController : IDisposable
         else _display.Restore();
     }
 
+    // --- 能耗账本 + A/B 对照实测 ---
+
+    private void SampleEnergy()
+    {
+        if (_disposed || _s.DryRun) return;
+        _ = Task.Run(() => Metrics.Read()).ContinueWith(t =>
+        {
+            if (t.IsFaulted) return;
+            var r = t.Result;
+            _win.DispatcherQueue.TryEnqueue(() => OnEnergySample(r));
+        });
+    }
+
+    private void OnEnergySample(Metrics.BatteryReading r)
+    {
+        if (_disposed) return;
+        long now = Environment.TickCount64;
+        if (_lastEnergyTick != 0)
+        {
+            double dt = (now - _lastEnergyTick) / 1000.0;
+            _energy.Tick(r.Watts * 1000.0, dt, !r.Online, _engine.ActiveNow && !_engine.Paused, DateTime.Now);
+        }
+        _lastEnergyTick = now;
+    }
+
+    /// <summary>
+    /// A/B 对照实测：第 1 段（节流 + 离电刷新率生效）与第 2 段（全部暂停）各 3 分钟，
+    /// 比较两段平均放电功率得出“本机实测省电”。期间阻止熄屏；接入电源 / 退出则中止并还原。
+    /// </summary>
+    public async void StartAbTest()
+    {
+        if (AbTestRunning || _disposed) return;
+        if (_s.DryRun) { AbTestStatus = "干跑模式不测"; _win.RefreshState(); return; }
+        if (!SysPower.IsOnBattery()) { AbTestStatus = "对照实测需要离电：请先拔掉电源再测"; _win.RefreshState(); return; }
+
+        AbTestRunning = true;
+        var cts = new CancellationTokenSource();
+        _abCts = cts;
+        bool wasPaused = _engine.Paused;
+        Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED | Native.ES_DISPLAY_REQUIRED);
+        Log.Info("ab test: start");
+        try
+        {
+            // 第 1 段：节能生效（取消暂停 + 套用离电策略）
+            _engine.SetPaused(false);
+            ApplyDisplayPolicy(true);
+            var on = await CollectPhaseAsync("第 1/2 段：节能生效", TimeSpan.FromSeconds(180), cts.Token);
+            if (on == null) return;
+
+            // 第 2 段：全部暂停（连刷新率一起还原）
+            _engine.SetPaused(true);
+            _display.Restore();
+            var off = await CollectPhaseAsync("第 2/2 段：全部暂停", TimeSpan.FromSeconds(180), cts.Token);
+            if (off == null) return;
+
+            var r = EnergyBook.ComputeAbTest(on, off, DateTime.Now);
+            _energy.SaveAbTest(r);
+            AbTestStatus = r.Note;
+            Log.Info($"ab test: on={r.AvgOnW:0.00}W off={r.AvgOffW:0.00}W delta={r.DeltaW:0.00}W ({r.DeltaPct:0.0}%) reliable={r.Reliable} n={r.SamplesOn}/{r.SamplesOff}");
+        }
+        catch (OperationCanceledException) { AbTestStatus = "已取消"; }
+        catch (Exception ex) { AbTestStatus = "测试出错：" + ex.Message; Log.Info("ab test error: " + ex.Message); }
+        finally
+        {
+            Native.SetThreadExecutionState(Native.ES_CONTINUOUS);
+            _abCts = null;
+            cts.Dispose();
+            // 还原测试前的暂停 / 刷新率状态
+            _engine.SetPaused(wasPaused);
+            if (!_s.DryRun)
+            {
+                if (wasPaused) _display.Restore();
+                else ApplyDisplayPolicy(SysPower.IsOnBattery());
+            }
+            AbTestRunning = false;
+            _win.RefreshState();
+        }
+    }
+
+    /// <summary>采一段：每 5 秒读一次放电功率；前 20 秒是稳定期不计入。接入电源或被取消返回 null。</summary>
+    private async Task<List<double>?> CollectPhaseAsync(string label, TimeSpan dur, CancellationToken ct)
+    {
+        var samples = new List<double>();
+        DateTime t0 = DateTime.UtcNow;
+        while (DateTime.UtcNow - t0 < dur)
+        {
+            if (ct.IsCancellationRequested) { AbTestStatus = "已取消"; return null; }
+            if (!SysPower.IsOnBattery()) { AbTestStatus = "已中断：测试期间接入了电源（请离电重测）"; return null; }
+
+            var r = await Task.Run(() => Metrics.Read());
+            double elapsed = (DateTime.UtcNow - t0).TotalSeconds;
+            double left = Math.Max(0, dur.TotalSeconds - elapsed);
+            AbTestStatus = $"{label} · 剩余 {(int)left / 60}:{(int)left % 60:00} · 当前 {(r.Online ? "已接电源" : $"{r.Watts:0.0} W")}";
+            if (elapsed > 20 && r.Watts > 0) samples.Add(r.Watts);
+
+            _win.RefreshState();
+            await Task.Delay(5000, ct);
+        }
+        return samples;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        try { _energyTimer.Stop(); } catch { }
+        try { _abCts?.Cancel(); } catch { }
         try { _powerWnd?.Dispose(); } catch { }
         try { _tray.Dispose(); } catch { }
         if (!_s.DryRun) { try { _display.Restore(); } catch { } }

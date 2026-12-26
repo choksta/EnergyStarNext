@@ -17,7 +17,7 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.9.0</Version>
+    <Version>0.10.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -72,6 +72,7 @@
     <Compile Include="..\EnergyStarNext\Settings.cs" Link="Core\Settings.cs" />
     <Compile Include="..\EnergyStarNext\Log.cs" Link="Core\Log.cs" />
     <Compile Include="..\EnergyStarNext\AudioSessions.cs" Link="Core\AudioSessions.cs" />
+    <Compile Include="..\EnergyStarNext\EnergyBook.cs" Link="Core\EnergyBook.cs" />
     <Compile Include="..\EnergyStarNext\Tests.cs" Link="Core\Tests.cs" />
   </ItemGroup>
 

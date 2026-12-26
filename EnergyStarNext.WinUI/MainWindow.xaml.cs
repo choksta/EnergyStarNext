@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Text;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
@@ -40,6 +41,7 @@ public sealed partial class MainWindow : Window
     private bool _updating;
     private bool _built;
     private bool _sizedForDpi;
+    private bool _energyOpen;
     private bool _addingToWhitelist;
     private bool _removingFromWhitelist;
     private List<string>? _pendingBlacklist; // 黑名单确认要等“添加”弹窗关掉之后再弹，WinUI 同时只能开一个 ContentDialog
@@ -176,7 +178,9 @@ public sealed partial class MainWindow : Window
             SubText.Text = $"{(onBattery ? "离电" : "插电")} · 直流模式：{SysPower.OverlayName()} · 休眠{(SysPower.HibernateEnabled() ? "已启用" : "未启用")} · 熄屏深档{(eng.DeepActive ? "已激活" : "待命")} · 前台：{(fg.Length > 0 ? fg : "—")}";
 
             var (online, watts) = Metrics.Power();
-            MetricsText.Text = $"本次已压后台 CPU {eng.ThrottledCpuMs / 1000.0:0.0} s · {(online ? "电源已接入" : $"当前放电 {watts:0.0} W")} · 主屏 {DisplayPower.CurrentRefreshHz()} Hz";
+            var book = _ctl.EnergyBook;
+            string sessionTxt = book.SessionSec > 0 ? $"本次电池已耗 {book.SessionMWh:0} mWh" : "本次电池已耗 —";
+            MetricsText.Text = $"{(online ? "电源已接入" : $"当前放电 {watts:0.0} W")} · {sessionTxt} · 本次已压后台 CPU {eng.ThrottledCpuMs / 1000.0:0.0} s · 主屏 {DisplayPower.CurrentRefreshHz()} Hz";
 
             OnBatterySwitch.IsOn = _ctl.Settings.ThrottleOnBattery;
             OnAcSwitch.IsOn = _ctl.Settings.ThrottleOnAc;
@@ -200,11 +204,99 @@ public sealed partial class MainWindow : Window
             EmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             _ctl.UpdateTray();
+            if (_energyOpen) RefreshEnergyDialog();
         }
         finally
         {
             _updating = false;
         }
+    }
+
+    // --- 能耗详情（实测账本 + A/B 对照实测） ---
+
+    private async void OnEnergyClick(object sender, RoutedEventArgs e)
+    {
+        if (_energyOpen) return;
+        _energyOpen = true;
+        RefreshEnergyDialog();
+        try
+        {
+            EnergyDialog.XamlRoot = Root.XamlRoot;
+            await EnergyDialog.ShowAsync();
+        }
+        catch { }
+        finally { _energyOpen = false; }
+    }
+
+    private void OnAbTestClick(object sender, RoutedEventArgs e)
+    {
+        _ctl.StartAbTest();
+        RefreshEnergyDialog();
+    }
+
+    private static string Dur(double sec)
+        => sec < 60 ? $"{(int)sec}s"
+         : sec >= 3600 ? $"{(int)(sec / 3600)}h{(int)(sec % 3600 / 60):00}m"
+         : $"{(int)(sec / 60)}m";
+
+    private void RefreshEnergyDialog()
+    {
+        if (!_energyOpen) return;
+        var book = _ctl.EnergyBook;
+        var ab = book.LastAbTest;
+        var today = book.Today;
+
+        // 本次会话 + 今日
+        var sb = new StringBuilder();
+        if (book.SessionSec > 0)
+        {
+            double avgW = book.SessionSec > 0 ? book.SessionMWh / (book.SessionSec / 3600.0) / 1000.0 : 0;
+            sb.Append($"本次电池会话：{Dur(book.SessionSec)} · 已耗 {book.SessionMWh:0} mWh");
+            double full = Metrics.FullCapacityMWh;
+            if (full > 0) sb.Append($"（电池容量 {book.SessionMWh / full * 100:0.0}%）");
+            sb.Append($" · 平均 {avgW:0.0} W");
+        }
+        else sb.Append("本次电池会话：暂无数据（接着电源，或本次启动后还没离电过）");
+        sb.Append('\n');
+        sb.Append($"今日：离电 {Dur(today.BatterySec)} · 耗电 {today.MWh:0} mWh · 节流覆盖 {Dur(today.ThrottledSec)}");
+        if (today.BatterySec > 0) sb.Append($"（占离电 {today.ThrottledSec / today.BatterySec * 100:0}%）");
+        EnergySessionText.Text = sb.ToString();
+
+        // 节省（只认最近一次可靠对照实测）
+        double saved = book.EstimateSavedMWh(DateTime.Now);
+        if (ab != null && ab.Reliable && ab.DeltaPct > 0 && saved > 0)
+        {
+            double min = EnergyBook.SavedMinutes(saved, ab.AvgOnW);
+            EnergySavedText.Text = $"今日约省 {saved:0} mWh ≈ {min:0.#} 分钟续航（按 {ab.Time} 本机对照实测 −{ab.DeltaPct:0.#}% 推算）";
+        }
+        else if (ab != null && ab.Reliable && ab.DeltaPct > 0)
+        {
+            EnergySavedText.Text = "今日约省：今天还没有离电记录";
+        }
+        else if (ab != null)
+        {
+            EnergySavedText.Text = "今日约省：上次对照实测不可靠 / 没测出收益，暂不推算（可以重测）";
+        }
+        else
+        {
+            EnergySavedText.Text = "今日约省：—（还没做过对照实测，点下面「测一测」）";
+        }
+
+        AbResultText.Text = ab == null ? "对照实测：还没有结果"
+            : $"对照实测（{ab.Time}）：节能生效 {ab.AvgOnW:0.0} W vs 全部暂停 {ab.AvgOffW:0.0} W → 省 {ab.DeltaW:0.0} W（{ab.DeltaPct:0.#}%）· 标准误 ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}";
+        AbStatusText.Text = _ctl.AbTestStatus;
+        AbButton.IsEnabled = !_ctl.AbTestRunning;
+
+        // 近 7 天
+        var h = new StringBuilder();
+        bool canEst = ab != null && ab.Reliable && ab.DeltaPct > 0;
+        foreach (var kv in book.RecentDays(7))
+        {
+            var d = kv.Value;
+            string est = canEst ? $"{d.MWh * ab!.DeltaPct / 100.0:0} mWh" : "—";
+            h.AppendLine($"{kv.Key}  离电 {Dur(d.BatterySec),6}  耗电 {d.MWh,6:0} mWh  节流 {Dur(d.ThrottledSec),6}  约省 {est}");
+        }
+        EnergyHistoryText.Text = h.Length > 0 ? h.ToString().TrimEnd() : "（暂无记录）";
     }
 
     private void ShowInfo(string message, InfoBarSeverity severity = InfoBarSeverity.Success)

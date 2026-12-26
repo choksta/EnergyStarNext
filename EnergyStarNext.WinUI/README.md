@@ -1,4 +1,4 @@
-# EnergyStar Next v0.9.0（WinUI 3 / Fluent 版）
+# EnergyStar Next v0.10.0（WinUI 3 / Fluent 版）
 
 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / Settings / Native / Tests 等）。
 
@@ -19,12 +19,13 @@ release\EnergyStarNext-Setup-0.9.0.exe
 - 重新发版：改 `EnergyStarNext.WinUI.csproj` 的 `<Version>` 后运行 `scripts\release.ps1`，一条流水线完成 publish → selftest → 同步 dist（附带安装脚本）→ `release\...zip` + `.sha256` → 用 Inno Setup（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`，winget 装 `JRSoftware.InnoSetup`）自动同步 `.iss` 版本号并编出 `Setup.exe`；没有 ISCC 则跳过安装包。
 - 单实例：重复启动只会把已有窗口拉到前台（命名 Mutex + FindWindow）。
 - 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
-- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（37 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）。
+- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（46 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）。
 
-## 功能（v0.9.0）
+## 功能（v0.10.0）
 
 - **Mica 背景 + 自定义标题栏**，按 `XamlRoot.RasterizationScale` 居中定尺寸（1000×940 逻辑像素）。
-- 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（本次已压后台 CPU 秒数 / 当前放电功率 W / 主屏刷新率 Hz）+ 暂停/恢复按钮。
+- 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（当前放电功率 W / 本次电池已耗 mWh / 本次已压后台 CPU 秒数 / 主屏刷新率 Hz）+ 「能耗详情」按钮 + 暂停/恢复按钮。
+- **能耗账本 + A/B 对照实测（v0.10.0）**：「能耗详情」弹窗（`EnergyDialog`）——每 5 秒读电池放电功率积分出本次会话/今日/近 7 天的耗电 mWh、离电时长、节流覆盖时长；「测一测（约 6 分钟）」跑两段各 3 分钟（节能生效 vs 全部暂停，期间阻止熄屏、接电即中止）比较平均放电功率，给 ΔW/Δ% + 均差标准误 + 样本数，差值 > 2×标准误才「可信」；「今日约省」= 今日耗电 × 最近一次可信实测的差值比例，没有就显示 `—`。`EnergyBook.cs` 核心，`TrayController` 5 秒采样 + `StartAbTest`，`Metrics.Read()` 读 WMI。
 - **暂停 = 全部放开**：停节流 + 还原刷新率 + 托盘变琥珀暂停图标；恢复时按当前策略重新套用。
 - **熄屏深档**：订阅 `GUID_CONSOLE_DISPLAY_STATE`，熄屏且离电时，已压的后台进程额外进入 `PROCESS_MODE_BACKGROUND_BEGIN`（CPU/IO/内存优先级一起降）；亮屏、暂停、切 AC、退出时退出深档或整体还原。只看“真正没窗口的后台进程”（前台、最近用过、有可见窗口的应用整组都不在深档名单里）。
 - 节能开关卡：离电节流 / 插电也节流 / 离电降刷新率（目标 60 / 90 / 120 Hz / 最低可用 下拉）/ **播放音频的程序不节流**（CoreAudio 活跃音频会话，默认开）/ 开机自动启动（HKCU Run）；按钮：启用休眠（UAC）、导出诊断（zip：配置+日志+电池报告+info.txt）、打开日志、退出程序。
@@ -44,6 +45,7 @@ release\EnergyStarNext-Setup-0.9.0.exe
 | 后台降压 | 常规档：EcoQoS + `IGNORE_TIMER_RESOLUTION` + `IDLE_PRIORITY_CLASS`；熄屏深档再加 `PROCESS_MODE_BACKGROUND_BEGIN` |
 | 离电降刷新率 | 首选 DisplayConfig 按显示路径改 `refreshRate`（多屏逐屏、不动其它模式属性），失败回退 GDI 主屏；原刷新率记录在 `%LOCALAPPDATA%\EnergyStarNext\display.json`，AC/暂停/退出还原并删除，强杀后下次启动可还原 |
 | 音频播放豁免 | `Settings.AudioExemption`（默认 true）；CoreAudio 活跃会话的进程并入豁免组（同前台整组保护，黑名单依然优先） |
+| 能耗账本 | `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`：近 14 天每日耗电 mWh / 离电时长 / 节流覆盖时长 + 最近一次 A/B 对照实测；离电时每 5 秒采样 `BatteryStatus.DischargeRate` 积分，插电不计；干跑不记账 |
 | 前台名解析 | 过滤 DWM cloaked 窗口与自身窗口；UWP 走 `ApplicationFrameHost` 子窗口；拿不到合法 exe 名时退回窗口标题 |
 | 配置 | `%APPDATA%\EnergyStarNext\config.json`（`ExtraWhitelist` / `Blacklist` 支持 `*` `?` 与 `//` 注释；`FirstRunDone` / `TrayHintShown` 为引导标记） |
 | 日志 | `%LOCALAPPDATA%\EnergyStarNext\energy.log`（1MB 滚动） |
@@ -58,6 +60,7 @@ release\EnergyStarNext-Setup-0.9.0.exe
 - 安装包不内嵌运行时：目标机需 .NET 10 桌面运行时 + Windows App Runtime 2.7（安装向导可自动补装；`dist` / zip 裸跑需自行满足）。
 - 安装目录名带空格（`Programs\EnergyStar Next`）：v0.6 及之前的用户升级后会装到新目录，旧目录（`Programs\EnergyStarNext`）可手动删除。原因是本机曾出现 Inno 往旧目录替换 `EnergyStarNext.exe` 时持续报 MoveFile 5（换任何新目录都成功，且 360 安全卫士在运行，未能进一步定位）。
 - 安装器不再使用 Inno 的 `AppMutex`（它在 `PrepareToInstall` 之前检查，静默安装会直接中止）；关闭运行中实例由 `[Code]` 的 `PrepareToInstall → StopRunningApp` 负责。
+- 能耗数字来自电池固件读数（放电功率约 0.1–0.5 W 步进、几秒更新），5 秒采样积分误差几个百分点，不是电表级；「约省」只在做过且可信的 A/B 对照后才推算，受当时后台负载影响，仅供参考；A/B 实测需离电（插电时放电功率为 0）。
 - 没有自动更新（没有更新服务器/发布渠道），也不使用 GitHub Actions：构建 / 自检 / 打包 / 发布全部由本机 `scripts\release.ps1` 完成（需要 .NET 10 SDK + Inno Setup 6）；`scripts\sign.ps1` 是可选签名脚本（需 PFX 证书与 signtool，未提供时跳过）；`Setup.exe` 默认未签名（首次运行可能被 SmartScreen 提示“未知发布者”）。
 - `..\EnergyStarNext\` 里保留上一代 WinForms 界面文件作参考，不再是入口。
 

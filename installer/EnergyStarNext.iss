@@ -3,7 +3,7 @@
 ; Update MyAppVersion together with EnergyStarNext.WinUI.csproj <Version> on each release.
 
 #define MyAppName "EnergyStar Next"
-#define MyAppVersion "0.9.0"
+#define MyAppVersion "0.10.0"
 #define MyAppExeName "EnergyStarNext.exe"
 #define MyAppPublisher "EnergyStar Next (GPL-3.0)"
 

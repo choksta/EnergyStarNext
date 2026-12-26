@@ -19,6 +19,14 @@ internal static class Native
     public const uint THROTTLING_EXECUTION_SPEED = 0x1;
     public const uint THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
 
+    // --- 防熄屏 / 防睡眠（A/B 对照实测时用，结束即清） ---
+    public const uint ES_CONTINUOUS = 0x80000000;
+    public const uint ES_SYSTEM_REQUIRED = 0x00000001;
+    public const uint ES_DISPLAY_REQUIRED = 0x00000002;
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    public static extern uint SetThreadExecutionState(uint flags);
+
     // --- WinEvent ---
     public const uint EVENT_SYSTEM_FOREGROUND = 0x3;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0;

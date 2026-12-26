@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.0 — 2026-12-27
+
+- **能耗账本（实测，常驻）**：新增 `EnergyBook.cs`（核心）：`TrayController` 每 5 秒用 `Metrics.Read()` 读 `root\WMI BatteryStatus`（PowerOnline / DischargeRate / RemainingCapacity + BatteryFullChargedCapacity），离电时积分得耗电 mWh，记录本次电池会话（时长 / mWh / 占电池容量 % / 平均 W）与每日汇总（耗电 mWh / 离电时长 / 节流覆盖时长，保留 14 天），写 `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`（干跑不记账）。状态卡「证据」行改为：当前放电 W · 本次电池已耗 mWh · 本次已压后台 CPU s · 主屏 Hz。
+- **A/B 对照实测（「测一测（约 6 分钟）」，需离电）**：`TrayController.StartAbTest` 跑两段各 3 分钟——第 1 段节能生效（取消暂停 + 离电刷新率），第 2 段全部暂停（刷新率也还原）——每 5 秒采 `DischargeRate`（前 20 秒稳定期不计），`EnergyBook.ComputeAbTest` 得两段均值、ΔW、Δ%、样本数、均差标准误（`SeW`）；差值 > Max(0.2, 2×标准误) 才 `Reliable`；期间 `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED)` 防熄屏，接入电源 / 退出即中止并还原暂停与刷新率状态。
+- **「今日约省」**：今日耗电 × 最近一次可信实测的 Δ% （并折算约几分钟续航，`SavedMinutes`）；没做过 / 不可靠 / 当天为 0 时显示 `—`，不编数；不做 CPU 时间×系数的模型估算。旧记录缺 `SeW` 时按 `NoiseW/√(2·min(n))` 反推并重判（实测那次 `19.72→23.51 W，Δ3.79W/16.1%，SeW 0.48 → 可信`）。
+- **界面**：状态卡新增「能耗详情」按钮 → `EnergyDialog`（本次会话 / 今日 / 今日约省 / 对照实测结果 / 「测一测」/ 近 7 天账本 / 口径说明）；`Format` 秒级时长支持；自检 37 → 46 项。
+- 实测：真机离电跑完整 6 分钟 A/B（32/32 样本，Δ16.1%，可信）；弹窗显示 `今日约省 575 mWh ≈ 1.7 分钟续航` 与近 7 天一行；状态卡显示实测 mWh。
+- 文档与发布：README / WinUI README / AGENTS.md 同步；v0.10.0 发布到 GitHub Releases。
+
 ## v0.9.0 — 2026-12-26
 
 - **跨硬件通用性**

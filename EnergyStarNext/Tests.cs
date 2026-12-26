@@ -91,6 +91,36 @@ internal static class Tests
         Check(Engine.IsWhitelisted("syntpenh.exe", Engine.BuiltinWhitelist) && Engine.IsWhitelisted("rtkauduservice64.exe", Engine.BuiltinWhitelist),
             "oem touchpad/audio drivers are whitelisted");
 
+        // 5c. 能耗账本：积分 / 会话 / A-B 对照统计
+        string tmpBook = Path.Combine(Path.GetTempPath(), $"esn-energy-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            var book = new EnergyBook(tmpBook);
+            var t0 = new DateTime(2026, 12, 26, 10, 0, 0);
+            for (int i = 0; i < 12; i++) book.Tick(10000, 5, true, true, t0.AddSeconds(i * 5)); // 10W × 60s = 166.7 mWh
+            Check(Math.Abs(book.SessionMWh - 10000 * 60 / 3600.0) < 0.01, "energy: 10W x 60s = 166.7 mWh");
+            Check(Math.Abs(book.DayOf(t0).MWh - 166.667) < 0.01 && Math.Abs(book.DayOf(t0).ThrottledSec - 60) < 0.01,
+                "energy: day ledger + throttled seconds");
+            book.Tick(0, 5, false, false, t0.AddSeconds(65)); // 接上电源：会话结束但保留数值
+            Check(book.SessionMWh > 160, "energy: last session kept after AC");
+            book.Tick(10000, 5, true, false, t0.AddSeconds(70)); // 新一次离电：会话清零重算
+            Check(book.SessionMWh < 20, "energy: new battery session resets");
+            var ab = EnergyBook.ComputeAbTest(new double[] { 10, 10, 10, 10 }, new double[] { 12, 12, 12, 12 }, t0);
+            Check(Math.Abs(ab.DeltaW - 2) < 0.01 && Math.Abs(ab.DeltaPct - 16.7) < 0.1 && ab.Reliable && ab.SeW == 0, "ab: 10W vs 12W reliable, 16.7%, se=0");
+            var noisy = EnergyBook.ComputeAbTest(new double[] { 8, 12, 9, 11 }, new double[] { 13, 9, 12, 10 }, t0);
+            Check(!noisy.Reliable && noisy.SeW > 1, "ab: noisy small-sample flagged unreliable (se>1)");
+            // 大样本小噪声：差值 3.8W，逐样本波动 ±2W 但 32 样本 → 标准误 ~0.5W → 可信
+            var n32on = Enumerable.Range(0, 32).Select(i => i % 2 == 0 ? 18.0 : 21.0).ToList();
+            var n32off = Enumerable.Range(0, 32).Select(i => i % 2 == 0 ? 22.0 : 26.0).ToList();
+            var big = EnergyBook.ComputeAbTest(n32on, n32off, t0);
+            Check(big.Reliable && big.DeltaW > 4 && big.SeW < 1, "ab: 32-sample difference beats standard error");
+            book.SaveAbTest(ab);
+            Check(book.EstimateSavedMWh(t0) > 0, "energy: saved estimate from reliable ab");
+            var reloaded = new EnergyBook(tmpBook);
+            Check(reloaded.LastAbTest != null && reloaded.DayOf(t0).MWh > 160, "energy: ledger survives reload");
+        }
+        finally { try { File.Delete(tmpBook); } catch { } }
+
         // 6. 结构体与常量（Win32 契约）
         Check(Native.ProcessPowerThrottling == 4, "ProcessPowerThrottling == 4");
         Check(Native.THROTTLING_EXECUTION_SPEED == 0x1 && Native.THROTTLING_IGNORE_TIMER_RESOLUTION == 0x4, "throttling flags");
