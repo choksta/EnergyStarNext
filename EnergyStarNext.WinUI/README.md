@@ -1,6 +1,6 @@
 # EnergyStar Next v0.9.0（WinUI 3 / Fluent 版）
 
-基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / DisplayPower / SysPower / Settings / Tests）。
+基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / Settings / Native / Tests 等）。
 
 ## 安装与运行
 
@@ -19,7 +19,7 @@ release\EnergyStarNext-Setup-0.9.0.exe
 - 重新发版：改 `EnergyStarNext.WinUI.csproj` 的 `<Version>` 后运行 `scripts\release.ps1`，一条流水线完成 publish → selftest → 同步 dist（附带安装脚本）→ `release\...zip` + `.sha256` → 用 Inno Setup（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`，winget 装 `JRSoftware.InnoSetup`）自动同步 `.iss` 版本号并编出 `Setup.exe`；没有 ISCC 则跳过安装包。
 - 单实例：重复启动只会把已有窗口拉到前台（命名 Mutex + FindWindow）。
 - 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
-- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（30 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）。
+- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（37 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）。
 
 ## 功能（v0.9.0）
 
@@ -27,7 +27,7 @@ release\EnergyStarNext-Setup-0.9.0.exe
 - 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（本次已压后台 CPU 秒数 / 当前放电功率 W / 主屏刷新率 Hz）+ 暂停/恢复按钮。
 - **暂停 = 全部放开**：停节流 + 还原刷新率 + 托盘变琥珀暂停图标；恢复时按当前策略重新套用。
 - **熄屏深档**：订阅 `GUID_CONSOLE_DISPLAY_STATE`，熄屏且离电时，已压的后台进程额外进入 `PROCESS_MODE_BACKGROUND_BEGIN`（CPU/IO/内存优先级一起降）；亮屏、暂停、切 AC、退出时退出深档或整体还原。只看“真正没窗口的后台进程”（前台、最近用过、有可见窗口的应用整组都不在深档名单里）。
-- 节能开关卡：离电节流 / 插电也节流 / 离电降刷新率（目标 60 / 90 / 120 Hz 下拉）/ **播放音频的程序不节流**（CoreAudio 活跃音频会话，默认开）/ 开机自动启动（HKCU Run）；按钮：启用休眠（UAC）、导出诊断（zip：配置+日志+电池报告+info.txt）、打开日志、退出程序。
+- 节能开关卡：离电节流 / 插电也节流 / 离电降刷新率（目标 60 / 90 / 120 Hz / 最低可用 下拉）/ **播放音频的程序不节流**（CoreAudio 活跃音频会话，默认开）/ 开机自动启动（HKCU Run）；按钮：启用休眠（UAC）、导出诊断（zip：配置+日志+电池报告+info.txt）、打开日志、退出程序。
 - **音频播放豁免**：`AudioSessions.cs` 枚举 CoreAudio 渲染会话里状态为 Active 的进程（2 秒缓存，任何失败返回空集），Engine 把这些 PID 并入豁免组——后台听歌/看视频（无可见窗口、早过了“最近用过”窗口）不会被节流，也不会进熄屏深档；黑名单仍优先。
 - **跨硬件通用性（v0.9.0）**：无系统电池（`BatteryFlag == 128`）一律按插电处理（台式机安全）；内置白名单加 Synaptics / ELAN / Alps 触摸板与 Realtek / Nahimic / Waves 音频常驻；「补齐推荐白名单」加各家厂商控制中心（ROG / Legion / MSI Center / OMEN / Dell 等）；刷新率目标新增「最低可用」（≥48Hz 最低档，适配 144/165/240Hz 屏）；窗口尺寸下限 640×560 逻辑像素，小屏 / 高 DPI 可滚；诊断包 info.txt 增加 WMI 硬件摘要（CPU/显卡/机型/电池/OS）；安装器要求 Windows 10 1809+。
 - **多屏 / HDR 友好的刷新率切换**：`DisplayPower` 改用 DisplayConfig（`QueryDisplayConfig` / `SetDisplayConfig`），对每条活动显示路径单独改 `refreshRate`，只动刷新率这一项、不重置 HDR/高级颜色；驱动/远程会话不支持时自动回退到原 GDI 主屏逻辑。`display.json` 改为按显示路径记录（兼容旧版单屏格式）。
