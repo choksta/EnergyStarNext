@@ -6,9 +6,9 @@
 
 ```text
 # 方式一（推荐）：安装包，双击即可（无需管理员，装到 %LOCALAPPDATA%\Programs\EnergyStar Next）
-release\EnergyStarNext-Setup-0.7.0.exe
+release\EnergyStarNext-Setup-0.9.0.exe
 
-# 方式二：release\EnergyStarNext-v0.7.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
+# 方式二：release\EnergyStarNext-v0.9.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
 
 # 方式三：不安装，直接跑 dist\EnergyStarNext.exe（约 41MB，需要系统已安装下面两个运行时）
 ```
@@ -48,7 +48,7 @@ release\EnergyStarNext-Setup-0.7.0.exe
 | 配置 | `%APPDATA%\EnergyStarNext\config.json`（`ExtraWhitelist` / `Blacklist` 支持 `*` `?` 与 `//` 注释；`FirstRunDone` / `TrayHintShown` 为引导标记） |
 | 日志 | `%LOCALAPPDATA%\EnergyStarNext\energy.log`（1MB 滚动） |
 | 测试脚本 | `..\scripts\ui_smoke.py`（按坐标点击/输入/截图）、`..\scripts\power_probe.py`（刷新率与状态文件探针） |
-| 目录 | `release\` 发布产物；`installer\EnergyStarNext.iss` Inno Setup 脚本（+ `runtime_check.ps1` / `runtime_bootstrap.ps1` 运行时检测与补装、`ChineseSimplified.isl` 中文向导）；`scripts\sign.ps1` 可选签名（PFX + signtool，无证书跳过）；`..\.github\workflows\build.yml` CI 占位（build + 自检 + zip 工件）；`..\CHANGELOG.md` 版本历史 |
+| 目录 | `release\` 发布产物（本机 `scripts\release.ps1` 生成，不依赖 CI）；`installer\EnergyStarNext.iss` Inno Setup 脚本（+ `runtime_check.ps1` / `runtime_bootstrap.ps1` 运行时检测与补装、`ChineseSimplified.isl` 中文向导）；`scripts\sign.ps1` 可选签名（PFX + signtool，无证书跳过）；`..\CHANGELOG.md` 版本历史 |
 
 ## 已知边界
 
@@ -58,7 +58,7 @@ release\EnergyStarNext-Setup-0.7.0.exe
 - 安装包不内嵌运行时：目标机需 .NET 10 桌面运行时 + Windows App Runtime 2.7（安装向导可自动补装；`dist` / zip 裸跑需自行满足）。
 - 安装目录名带空格（`Programs\EnergyStar Next`）：v0.6 及之前的用户升级后会装到新目录，旧目录（`Programs\EnergyStarNext`）可手动删除。原因是本机曾出现 Inno 往旧目录替换 `EnergyStarNext.exe` 时持续报 MoveFile 5（换任何新目录都成功，且 360 安全卫士在运行，未能进一步定位）。
 - 安装器不再使用 Inno 的 `AppMutex`（它在 `PrepareToInstall` 之前检查，静默安装会直接中止）；关闭运行中实例由 `[Code]` 的 `PrepareToInstall → StopRunningApp` 负责。
-- 没有自动更新（没有更新服务器/发布渠道）；`.github\workflows\build.yml` 只是 build + 自检 + zip 的 CI 占位（Setup.exe / sha256 仍由本机 `scripts\release.ps1` 生成，需要 Inno Setup 6）；`scripts\sign.ps1` 是可选签名脚本（需 PFX 证书与 signtool，未提供时跳过）；`Setup.exe` 默认未签名（首次运行可能被 SmartScreen 提示“未知发布者”）。
+- 没有自动更新（没有更新服务器/发布渠道），也不使用 GitHub Actions：构建 / 自检 / 打包 / 发布全部由本机 `scripts\release.ps1` 完成（需要 .NET 10 SDK + Inno Setup 6）；`scripts\sign.ps1` 是可选签名脚本（需 PFX 证书与 signtool，未提供时跳过）；`Setup.exe` 默认未签名（首次运行可能被 SmartScreen 提示“未知发布者”）。
 - `..\EnergyStarNext\` 里保留上一代 WinForms 界面文件作参考，不再是入口。
 
 ## 许可

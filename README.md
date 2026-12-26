@@ -121,7 +121,6 @@ dotnet publish EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Release -p:Pl
 | `--once` | 只跑一轮决策然后退出（配合 `--dry-run` 可看 `[dry] throttle xxx (pid)` 列表） |
 | `--battery` | 配合 `--once`：假设在电池上 |
 | `--selftest` | 逻辑自检（37 项），退出码 0 = 通过 |
-| `--open` | 启动后直接把主窗口拉到前台 |
 
 ## 配置与数据
 
@@ -150,7 +149,6 @@ EnergyStarNext.WinUI/           WinUI 3 应用（入口）
   Assets/  README.md
 installer/                      Inno Setup 脚本 + 中文向导 + 运行时检测/补装脚本
 scripts/                        release.ps1（一条龙发布）、install/uninstall、sign.ps1、ui_smoke.py、power_probe.py
-.github/workflows/build.yml     CI：build + selftest + zip 工件
 docs/screenshot.png             README 截图
 CHANGELOG.md                    版本历史
 LICENSE                         GPL-3.0

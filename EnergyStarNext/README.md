@@ -1,5 +1,7 @@
 # EnergyStar Next
 
+> **历史文档**：这是第一代 WinForms 界面（已停用，源码仅作核心参考）。现役的 WinUI 3 版本见仓库根目录 [README.md](../README.md)。
+
 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0，JasonWei512）与 [EnergyStar](https://github.com/imbushuo/EnergyStar)（imbushuo）的思路重写的 Windows 11 离电续航工具。只用公开 Win32 API，不注入、不装驱动、不改电源计划注册表、不联网、零遥测。
 
 ## 比原版多了什么
