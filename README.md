@@ -1,0 +1,201 @@
+# EnergyStar Next
+
+> 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX) 思路重写的 Windows 11 离电续航工具：**WinUI 3 / Fluent 原生界面**，前台感知的后台节流 + 熄屏深档 + 音频豁免 + 多屏/HDR 刷新率，**零遥测、只使用公开 Win32 API**。
+
+![主界面](docs/screenshot.png)
+
+## 这是什么
+
+EnergyStar Next 在电池供电时做三件事，让笔记本续航更长、风扇更安静：
+
+1. **只压真正的后台**——不在前台的进程降为 EcoQoS 执行速度 + 空闲优先级 + 限制高精度定时器；前台应用及其同组进程、有可见窗口的应用、最近用过的、正在播放音频的，一律不碰。
+2. **熄屏后更深一档**——熄屏 + 离电时，已压的后台进程再进入 `PROCESS_MODE_BACKGROUND_BEGIN`（CPU / IO / 内存优先级一起降）。
+3. **离电自动降刷新率**——高刷屏从 120/165/240Hz 降到 60/90/120Hz 或"最低可用"，插电、暂停或退出时还原。
+
+和原项目相比的差异：
+
+| | EnergyStarX | EnergyStar Next |
+|---|---|---|
+| 界面 | WinUI 3 + MSIX（约 150MB，依赖声明有坑） | WinUI 3 / Fluent，免安装单目录 **44.7MB**，Setup **10MB** |
+| 节流范围 | 非前台进程一律压 | 前台组 / 可见窗口整组 / 最近用过 / 白名单 / **音频播放** / 黑名单优先 |
+| 恢复 | 按名单猜 | **按 PID + 进程启动时间记账**，只恢复自己压过的；崩溃有 journal 对账 |
+| 熄屏 | 无 | **深档**（BACKGROUND_BEGIN） |
+| 刷新率 | 无 | **DisplayConfig** 多屏逐屏、不重置 HDR；纯 60Hz 屏无副作用 |
+| 遥测 | 有争议 | **零遥测**，不联网 |
+
+## 功能
+
+### 后台节流与豁免
+
+- **常规档**：`EcoQoS`（`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`）+ `IGNORE_TIMER_RESOLUTION`（压高精度定时器，待机耗电的大头）+ `IDLE_PRIORITY_CLASS`。
+- **熄屏深档**：订阅 `GUID_CONSOLE_DISPLAY_STATE`，熄屏且离电时已压进程再加 `PROCESS_MODE_BACKGROUND_BEGIN`；亮屏 / 暂停 / 切 AC / 退出时退出。
+- **豁免优先级**：`黑名单 > 暂停 > 前台组 / 可见窗口 / 音频 / 最近 N 分钟 / 白名单 > 普通后台`。
+  - 前台组 = 前台进程 + 沿父链的应用本体 + 同名进程（Electron / Chrome / Steam 多进程）+ 全部后代
+  - 有可见窗口的应用按前台同样整组保护
+  - **音频豁免**：CoreAudio 活跃会话的进程不压、不进深档（后台听歌 / 看视频不卡）
+  - 默认白名单内置：系统进程、输入法（微信/搜狗/QQ/百度）、键鼠驱动面板、触摸板驱动（Synaptics / ELAN / Alps）、音频常驻服务（Realtek / Nahimic / Waves）、截图工具等
+- **记账式恢复**：只恢复自己压过的进程，按 `PID + 启动时间` 校验（防 PID 复用误伤）；`throttled.json` 崩溃对账；退出 / 暂停 / 切 AC 都会还原。
+
+### 刷新率（离电降、插电还原）
+
+- 首选 **DisplayConfig**（`QueryDisplayConfig` / `SetDisplayConfig`）：按每条活动显示路径单独改 `refreshRate`，多屏各改各的，只动刷新率一项、不重置 HDR/高级颜色；驱动不支持时自动回退到老的 GDI 主屏逻辑。
+- 目标可选 **60 / 90 / 120 Hz / 最低可用**（最低可用 = 该屏 ≥48Hz 里最低的那档，适配 144/165/240Hz 各种屏）。
+- 纯 60Hz 屏直接跳过，不写状态文件、无副作用。
+- 原刷新率记在 `display.json`，崩溃 / 被强杀后下次启动照样能还原。
+
+### 界面（WinUI 3 / Fluent）
+
+- **状态卡**：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流模式 · 休眠 · 熄屏深档 · 前台应用）+ 证据行（本次已压后台 CPU 秒数 / 当前放电功率 W / 主屏刷新率 Hz）+ 暂停/恢复。
+- **节能开关**：离电节流 / 插电也节流 / 离电自动降刷新率（目标下拉）/ 播放音频的程序不节流 / 开机自动启动。
+- **按钮**：启用休眠（UAC，顺便设离电 15 分钟自动休眠）、导出诊断（zip：配置 + 日志 + 电池报告 + 硬件摘要）、打开日志、退出程序。
+- **进程列表**：实时显示被压进程，每行「加入白名单」一键加白并立刻恢复。
+- **白 / 黑名单**：多行文本框直接编辑；「添加…」弹窗可从运行中的进程多选或选 exe 文件（写进名单立即生效）；「移除…」勾选删除；「补齐推荐白名单」一键加入录屏/音乐播放器/各家厂商控制中心；黑名单新增会先确认（它连前台也会压）。
+- **托盘**：三态图标（绿=离电节流中 / 灰=待机 / 琥珀=已暂停），左键唤醒主窗口，右键原生 `MenuFlyout`。
+- **首次运行引导** + 首次隐藏到托盘的气泡提示。
+
+### 其他
+
+- **单实例**（命名 Mutex；重复启动只把已有窗口拉到前台）
+- **命令行**：`--exit`（请运行中的实例优雅退出，安装器升级时会用）、`--selftest`（37 项逻辑自检）、`--dry-run` / `--dry-run --once --battery`（不改任何东西，只看会压谁）
+- **安装器**：Inno Setup，免管理员装到 `%LOCALAPPDATA%\Programs\EnergyStar Next`，简体中文/英文向导；启动时自动检测 **.NET 10 桌面运行时** 与 **Windows App Runtime 2.7**，缺哪个就询问并自动下载官方安装器补装；升级前调 `--exit` 优雅关闭正在运行的实例
+- **可自定义**：`%APPDATA%\EnergyStarNext\config.json`（白/黑名单支持 `*` `?` 通配与 `//` 注释）
+
+## 安装
+
+### 方式一：安装包（推荐）
+
+到 [Releases](../../releases) 下载 `EnergyStarNext-Setup-x.y.z.exe` 双击即可（免管理员）。
+
+- 运行依赖：**.NET 10 桌面运行时** + **Windows App Runtime 2.7**。安装向导会自动检测，缺哪个就联网下载官方安装器补装（约 120MB + 58MB）。
+- 系统要求：**Windows 10 1809 (17763) 及以上，x64**。
+
+### 方式二：免安装压缩包
+
+下载 `EnergyStarNext-vX.Y.Z-win-x64.zip` 解压 → 双击 `install.cmd`（脚本安装，效果相同），或直接运行解压目录里的 `EnergyStarNext.exe`（需自行装好上面两个运行时）。
+
+### 方式三：从源码构建
+
+```powershell
+# 需要 .NET 10 SDK
+dotnet build EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Debug -p:Platform=x64
+dotnet publish EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Release -p:Platform=x64
+# 产物在 EnergyStarNext.WinUI\bin\x64\Release\net10.0-windows10.0.19041.0\publish\
+```
+
+### 卸载
+
+`设置 > 应用 > Energy Star Next > 卸载`，或安装目录里 `unins000.exe`。卸载会清掉安装目录、快捷方式与卸载项；配置和日志保留（`%APPDATA%\EnergyStarNext`、`%LOCALAPPDATA%\EnergyStarNext`）。
+
+## 兼容性
+
+软件**硬件无关**：不依赖特定 CPU 厂商（Intel / AMD x64 均可）、不依赖独显、不限屏幕厂商，**台式机 / 无电池设备**也安全（一律按插电处理，不触发离电策略）。
+
+| 场景 | 行为 |
+|---|---|
+| 多显示器 / 外接屏 / 独显直连 / MUX | DisplayConfig 逐屏按路径改刷新率；失败自动回退 GDI 主屏 |
+| HDR / 高级颜色 | 只改 `refreshRate`，不重置其它模式属性（本机非 HDR 屏，未实测） |
+| 纯 60Hz 屏 / 无高刷模式 | 跳过、不写状态，无副作用 |
+| 120 / 144 / 165 / 240Hz 屏 | 目标可选 60 / 90 / 120 / 最低可用（自动选该屏最低 ≥48Hz） |
+| 小屏 / 高 DPI 缩放 | 窗口按 `XamlRoot.RasterizationScale` 自适应并夹在工作区内（下限 640×560），内容可滚动 |
+| 触摸板 / 音频驱动 | 内置白名单已保护 Synaptics / ELAN / Alps 触摸板、Realtek / Nahimic / Waves 音频常驻 |
+| 各家厂商控制中心（ROG / Legion / MSI Center / OMEN …） | 「补齐推荐白名单」一键加入（或自己加到白名单） |
+| 正在播放音频的程序（浏览器听歌、音乐客户端、视频） | CoreAudio 活跃会话豁免 + 熄屏深档豁免 |
+| 老驱动 / 远程会话里 DisplayConfig 不可用 | 自动回退 GDI 主屏逻辑 |
+
+**已知边界**
+
+- HDR 开启下的实际效果没有实测（开发机是 SDR 屏）。
+- 仅发布 x64 构建；ARM64 设备未测试。
+- 刷新率按"所有活动显示器"统一降到目标（不区分主副屏）。
+- 没有自动更新；`Setup.exe` 未签名（首次运行可能被 SmartScreen 提示"未知发布者"）。
+- 节流依赖 `SetProcessInformation`（Windows 8+），受保护进程/系统进程打不开就跳过；**黑名单会连前台一起压**，别把日常主程序加进去。
+- 同一时间只允许一个实例（按用户）。
+
+## 命令行
+
+| 参数 | 说明 |
+|---|---|
+| （无） | 正常启动：窗口 + 托盘 |
+| `--exit` | 通知正在运行的实例优雅退出（还原节流与刷新率）并等待其结束；没有实例时立即返回 0 |
+| `--dry-run` | 干跑：不改任何进程、不改刷新率、不写安装项（窗口里可看决策过程） |
+| `--once` | 只跑一轮决策然后退出（配合 `--dry-run` 可看 `[dry] throttle xxx (pid)` 列表） |
+| `--battery` | 配合 `--once`：假设在电池上 |
+| `--selftest` | 逻辑自检（37 项），退出码 0 = 通过 |
+| `--open` | 启动后直接把主窗口拉到前台 |
+
+## 配置与数据
+
+| 路径 | 内容 |
+|---|---|
+| `%APPDATA%\EnergyStarNext\config.json` | 开关、刷新率目标、白/黑名单、引导标记 |
+| `%LOCALAPPDATA%\EnergyStarNext\energy.log` | 运行日志（1MB 滚动） |
+| `%LOCALAPPDATA%\EnergyStarNext\throttled.json` | 崩溃对账用（我们压过哪些进程） |
+| `%LOCALAPPDATA%\EnergyStarNext\display.json` | 降刷新率前的原刷新率（按显示路径） |
+| `%LOCALAPPDATA%\EnergyStarNext\diag-*.zip` | 「导出诊断」产物：config + log + 电池报告 + info.txt（CPU/显卡/机型/电池/刷新率/OS） |
+
+## 项目结构
+
+```
+EnergyStarNext/                核心（.NET 10 class library 级别的纯 C# 源文件，WinUI 工程以 link 方式编译）
+  Engine.cs                    前台感知 / 豁免组 / 黑名单 / 记账式节流 / 熄屏深档 / journal
+  AudioSessions.cs             CoreAudio 活跃音频会话枚举（COM）
+  DisplayPower.cs              DisplayConfig + GDI 回退的刷新率切换，display.json
+  SysPower.cs                  AC/电池、直流叠加模式、休眠
+  ProcessTable.cs              Toolhelp 进程快照
+  Settings.cs                  config.json 读写、规则文本解析
+  Native.cs / Log.cs / Tests.cs
+  （另含第一代 WinForms 界面文件，仅作参考，不再是入口）
+EnergyStarNext.WinUI/           WinUI 3 应用（入口）
+  App.xaml(.cs)  MainWindow  TrayController  PowerNotificationWindow  Metrics  ProcRow/ProcChoice
+  Assets/  README.md
+installer/                      Inno Setup 脚本 + 中文向导 + 运行时检测/补装脚本
+scripts/                        release.ps1（一条龙发布）、install/uninstall、sign.ps1、ui_smoke.py、power_probe.py
+.github/workflows/build.yml     CI：build + selftest + zip 工件
+docs/screenshot.png             README 截图
+CHANGELOG.md                    版本历史
+LICENSE                         GPL-3.0
+```
+
+## 构建 / 测试 / 发布（开发）
+
+```powershell
+# 逻辑自检
+EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --selftest
+
+# 干跑：看离电会压哪些进程
+EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --dry-run --once --battery
+
+# 一条龙发布（改 csproj 的 <Version> 后跑；需要 .NET 10 SDK + Inno Setup 6）
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1
+# → 产物 release\EnergyStarNext-Setup-X.Y.Z.exe、EnergyStarNext-vX.Y.Z-win-x64.zip + .sha256
+
+# 可选代码签名（需要 PFX 证书）
+powershell -ExecutionPolicy Bypass -File scripts\sign.ps1 -PfxPath C:\certs\esn.pfx -Password '***'
+```
+
+## 安全与隐私
+
+- **零遥测**：不联网、不上报、不收集。
+- 只用公开 Win32 / COM API：`SetProcessInformation`、`SetPriorityClass`、`SetWinEventHook`、`QueryDisplayConfig`、`WM_POWERBROADCAST`、CoreAudio 会话枚举。
+- 不注入 DLL、不改驱动、不改注册表电源计划；注册表只写自己的 `HKCU\...\Run` 自启项与卸载信息。
+- 还原优先：`display.json` / `throttled.json` 保证崩溃或被强杀后，下次启动也能把进程优先级与刷新率还原。
+
+## 常见问题
+
+**托盘图标找不到？** Win11 默认新图标收在任务栏右下角 `^` 折叠区里。左键点它打开主界面；想常显到 `设置 > 个性化 > 任务栏 > 其他系统托盘图标` 里打开 EnergyStar Next。
+
+**开了"HDR / 自动刷新率"后又变回去？** 检查显卡驱动的"动态刷新率"（Intel/AMD 可变刷新率）与 Windows 的"动态刷新率"设置（设置 > 系统 > 显示 > 高级显示）。
+
+**某软件被压了之后变慢 / 卡顿？** 在进程列表里点「加入白名单」，或把进程名加到白名单文本框保存；黑名单里的程序会连前台一起压，别乱加。
+
+**想恢复默认白名单？** 白名单文本框清空保存即可（内置的默认白名单不可删，永远生效）。
+
+**安装/卸载被安全软件拦截？** 安装包未签名，360 等可能询问，允许即可。
+
+## 贡献
+
+欢迎 issue / PR。改动建议先跑 `--selftest` 和 `--dry-run --once --battery` 验证决策逻辑。
+
+## 许可
+
+[GPL-3.0](LICENSE)（沿用 EnergyStarX）。思路与初始设计参考 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar)（MIT）。

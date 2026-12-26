@@ -1,0 +1,57 @@
+# Changelog
+
+## v0.9.0 — 2026-12-26
+
+- **跨硬件通用性**
+  - `SysPower.IsOnBattery`：识别 `BatteryFlag == 128`（没有系统电池）→ 台式机 / 无电池设备一律按插电处理，不触发离电节流与降刷新率。
+  - 内置白名单扩充跨品牌项：触摸板驱动常驻（`syntpenh.exe` / `syntphelper.exe` / `etdctrl.exe` / `etdservice.exe` / `apoint.exe`）、音频驱动常驻（`rtkauduservice64.exe` / `rtkbtmanserv.exe` / `nahimic*.exe` / `wavesyssvc64.exe`）；「补齐推荐白名单」加入各家厂商控制中心/风扇热键（`armoury*`、`asusoptimization.exe`、`legion*`、`lenovo*vantage*`、`msi.central*`、`omencommandcenter*`、`dellpowermanager*` 等）。
+  - 刷新率目标新增「最低可用」（值 0：该屏 ≥48Hz 里最低档），ComboBox 加宽到 124；`DisplayModeMath.PickBest` 支持 target=0。
+  - 窗口初始尺寸下限 640×560（小屏 / 高 DPI 仍可滚动操作）。
+  - 诊断包 `info.txt` 增加 WMI 硬件摘要：`battery-present` / `cpu` / `gpu` / `model`（`Metrics.WmiList` / `Metrics.HasBattery`）。
+  - 安装器 `MinVersion=10.0.17763`（Windows 10 1809+）。
+  - `--selftest` 37 项（新增 PickBest(0) 与跨品牌白名单断言）。
+- **开源到 GitHub**：根 `README.md`（含完整功能说明/兼容性/命令行/FAQ）、`LICENSE`（GPL-3.0）、`.gitignore`、`docs/screenshot.png`；`docs/` 截图；公开仓库 `choksta/EnergyStarNext` + Release `v0.9.0`（Setup.exe、zip、sha256）。
+
+## v0.8.0 — 2026-12-26
+
+- **音频播放豁免（CoreAudio）**：新增 `EnergyStarNext/AudioSessions.cs`（`IMMDeviceEnumerator → IAudioSessionManager2 → IAudioSessionControl2`，只读 COM、2 秒缓存、任何失败返回空集）。Engine 每轮把状态为 Active 的音频会话 PID 并入豁免组——后台听歌/看视频（无可见窗口、已过“最近用过”窗口）不再被节流，也不会进熄屏深档；黑名单仍优先。`Settings.AudioExemption` 默认开；界面「节能开关」新增「播放音频的程序不节流」开关（TrayController.SetAudioExemption）。
+- **多屏 / HDR 友好的刷新率切换**：`DisplayPower` 改用 DisplayConfig（`GetDisplayConfigBufferSizes` / `QueryDisplayConfig` / `SetDisplayConfig` + `DisplayConfigGetDeviceInfo` 取 GDI 设备名）：按每条活动显示路径单独改 `refreshRate`（只改这一项、不重置其它模式属性），失败自动回退原 GDI 主屏逻辑；`display.json` 改为 `{Displays:[{Target,Num,Den}]}`（兼容旧单屏 `{W,H,Bpp,Freq}` 格式）。踩坑：flags 为 `QDC_ONLY_ACTIVE_PATHS`/`QDC_ALL_PATHS` 时 `currentTopologyId` **必须传 NULL**，否则 `QueryDisplayConfig` 返回 87 (`ERROR_INVALID_PARAMETER`)。
+- **CI 占位 + 签名脚本**：`.github/workflows/build.yml`（windows-latest：publish → selftest → zip 工件）；`scripts/sign.ps1`（PFX + signtool 给 Setup 与 publish 产物签名，无证书则跳过）。
+- 自检 35 项（新增音频默认值/探针、3 个 DisplayConfig 结构体尺寸）；实测：音频为无窗口进程时「静默→被节流、放音→不被节流」（用 explorer→wscript→python 独立进程链对照）；真实模式 120→60→120 与旧格式 display.json 采纳还原均通过；v0.8.0 安装版运行中（60Hz、43 个后台进程）。
+
+## v0.7.0 — 2026-12-26
+
+- **体积瘦身**：安装从 Windows App SDK 自包含（246MB / 365 文件）改为框架依赖（44.7MB / 65 文件），并去掉用不到的 Windows AI 组件（onnxruntime + DirectML，约 120MB，多架构）。`release\EnergyStarNext-Setup-0.7.0.exe` **77.4MB → 10.1MB**，zip **90.8MB → 11.3MB**。新增 `TrimUnusedRuntimeAssets` 发布后清理目标（别删 `runtimes\win\lib\net9.0\System.Management.dll`，删了界面构造时会 FileNotFound）。
+- **安装器依赖检测与自动补装**：启动时用 `runtime_check.ps1` 查 .NET 10 桌面运行时（`%ProgramFiles%\dotnet\shared\Microsoft.WindowsDesktop.App\10.*`）与 Windows App Runtime 2.7（`Microsoft.WindowsAppRuntime.2 >= 2.7.2.0`），缺哪个就询问并联网下载官方安装器静默补装（`runtime_bootstrap.ps1`），失败给官方链接。
+- **升级不中断**：新增 `EnergyStarNext.exe --exit`（广播注册消息 `EnergyStarNext.ExitRequest`，由隐藏的 `PowerNotificationWindow` 接收后走常规 `RequestExit` 优雅退出：还原节流 + 刷新率 + 清理状态文件）。安装器 `PrepareToInstall` 里先调它，等 20 秒仍不退（v0.6 及更早不认 `--exit`）再 `taskkill` 兜底。实测应用运行中静默升级成功（9.7s，日志 `shutdown` + `display: restored @120Hz`）。
+- **安装向导中文**：`installer\ChineseSimplified.isl`（Inno 官方仓库 6.5.0+ 翻译），简体中文为首选语言、英文备选。
+- **安装目录改名**：`%LOCALAPPDATA%\Programs\EnergyStarNext` → `%LOCALAPPDATA%\Programs\EnergyStar Next`（带空格）。原因：本机对旧目录反复出现 Inno 替换 `EnergyStarNext.exe` 的 MoveFile 5（dll/json 正常、换任何新目录都成功、360 安全卫士在运行，未彻底定位）；`install.ps1` / `uninstall.ps1` / `release.ps1` 已同步。
+- 升级时 `[InstallDelete]` 清掉旧版残留文件；`desktopicon` 任务去掉 `checkedonce`（升级不再丢桌面快捷方式）；去掉 Inno `AppMutex`（其检查在 `PrepareToInstall` 之前，会让静默安装直接退出码 1）。
+- 实测：0.6.0(246MB) → 0.7.0 覆盖升级目录干净（44.7MB / 65 文件）；安装→卸载→重装往返通过；运行中 `--exit` 1.2s 优雅退出；`--selftest` 30 项通过。
+
+## v0.6.0 — 2026-12-26
+
+- 新增 **熄屏深档**：订阅 `GUID_CONSOLE_DISPLAY_STATE`，熄屏且离电时已压的后台进程额外进入 `PROCESS_MODE_BACKGROUND_BEGIN`（CPU/IO/内存优先级一起降）；亮屏、暂停、切 AC、退出时自动退出深档或整体还原。主界面副标题显示“熄屏深档 待命/已激活”。实测熄屏瞬间 +42 个后台进程进深档，亮屏 -41 退出，退出程序后全部还原、120Hz 恢复。
+- 新增 **Inno Setup 安装程序**：`installer/EnergyStarNext.iss`（免管理员装到 `%LOCALAPPDATA%\Programs\EnergyStarNext`，开始菜单+桌面快捷方式、卸载项、静默安装 `/VERYSILENT`），产物 `release/EnergyStarNext-Setup-0.6.0.exe`（77.4MB）。
+- 发布脚本 `scripts/release.ps1` 升级为一条龙：publish → selftest → dist（附带 install.cmd/install.ps1/uninstall.ps1）→ zip + sha256 → 同步 `.iss` 版本号并调 ISCC 编出 Setup.exe。
+- 安装脚本 `install.ps1`：自动识别自身所在目录（zip 解压即可双击 `install.cmd`）并从 exe 读取实际版本号。
+- 卸载清理：Inno 卸载加 `[UninstallDelete]` 清掉 WinUI 多语言空目录，卸载后安装目录完全移除。
+- 文档：README 与 CHANGELOG 入仓。
+
+## v0.5.0 — 2026-12-26
+
+- 单实例（命名 Mutex + 激活已有窗口）；暂停 = 停节流 + 还原刷新率 + 托盘琥珀暂停图标。
+- 进程列表行内“加入白名单”；规则“移除…”弹窗；“补齐推荐白名单”；黑名单加入/保存前确认。
+- 首次引导弹窗；关窗首次托盘气泡；开机自动启动开关（HKCU Run）；目标刷新率 60/90/120 Hz 下拉。
+- 状态卡“证据”行：本次已压后台 CPU 秒数 / 当前放电功率 W / 主屏刷新率。
+- 导出诊断包（zip）；`WM_POWERBROADCAST` 事件替代 2 秒轮询；前台进程名解析过滤 cloaked 窗口。
+- 安装/卸载脚本 `scripts/install.ps1` / `uninstall.ps1`（复制、快捷方式、卸载注册表项）。
+
+## v0.3.0 — 2026-12-26
+
+- WinUI 3 / Fluent 重写：Mica 背景、自定义标题栏、原生 ToggleSwitch / ListView / TextBox / InfoBar / ContentDialog / MenuFlyout。
+- 白/黑名单“添加…”支持进程多选搜索与 exe 文件选择，保存即生效；CR 换行解析修复。
+
+## v0.1.0 — 2026-12-26
+
+- 首个可运行版：EcoQoS + 忽略定时器精度 + 空闲优先级、前台豁免组、可见窗口豁免、LRU、PID+启动时间记账恢复与崩溃对账、离电 60Hz（display.json 持久化）、前台识别事件驱动。

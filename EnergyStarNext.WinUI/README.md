@@ -1,0 +1,66 @@
+# EnergyStar Next v0.9.0（WinUI 3 / Fluent 版）
+
+基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / DisplayPower / SysPower / Settings / Tests）。
+
+## 安装与运行
+
+```text
+# 方式一（推荐）：安装包，双击即可（无需管理员，装到 %LOCALAPPDATA%\Programs\EnergyStar Next）
+release\EnergyStarNext-Setup-0.7.0.exe
+
+# 方式二：release\EnergyStarNext-v0.7.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
+
+# 方式三：不安装，直接跑 dist\EnergyStarNext.exe（约 41MB，需要系统已安装下面两个运行时）
+```
+
+- **运行时依赖（v0.7.0 起改为框架依赖，包体从 246MB 砍到 44.7MB）**：需要微软的 **Windows App Runtime 2.7**（Windows App SDK 2.7.2）和 **.NET 10 桌面运行时**。安装器启动时会自动检测，缺哪个就询问并下载官方安装器静默补装（Windows App Runtime 约 120MB、.NET 10 桌面运行时约 58MB，需联网）；拒绝或失败时给出官方下载链接。
+- **升级 / 重装**：安装器在整个安装开始前调用 `EnergyStarNext.exe --exit`，让正在运行的实例广播退出请求并**优雅退出**（还原后台进程节流与 120Hz、清理状态文件），然后才覆盖文件。v0.6 及更早的版本不认识 `--exit`，会被 `taskkill` 兜底结束（刷新率记录在 `display.json`，下次启动会还原）。静默升级（`/VERYSILENT`）在应用运行时也能成功。
+- 卸载：`设置 > 应用 > EnergyStar Next > 卸载`（或安装目录里 `unins000.exe`）；脚本安装用 `scripts\uninstall.ps1`。卸载会清空安装目录、快捷方式与卸载项，配置与日志保留。
+- 重新发版：改 `EnergyStarNext.WinUI.csproj` 的 `<Version>` 后运行 `scripts\release.ps1`，一条流水线完成 publish → selftest → 同步 dist（附带安装脚本）→ `release\...zip` + `.sha256` → 用 Inno Setup（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`，winget 装 `JRSoftware.InnoSetup`）自动同步 `.iss` 版本号并编出 `Setup.exe`；没有 ISCC 则跳过安装包。
+- 单实例：重复启动只会把已有窗口拉到前台（命名 Mutex + FindWindow）。
+- 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
+- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（30 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）。
+
+## 功能（v0.9.0）
+
+- **Mica 背景 + 自定义标题栏**，按 `XamlRoot.RasterizationScale` 居中定尺寸（1000×940 逻辑像素）。
+- 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（本次已压后台 CPU 秒数 / 当前放电功率 W / 主屏刷新率 Hz）+ 暂停/恢复按钮。
+- **暂停 = 全部放开**：停节流 + 还原刷新率 + 托盘变琥珀暂停图标；恢复时按当前策略重新套用。
+- **熄屏深档**：订阅 `GUID_CONSOLE_DISPLAY_STATE`，熄屏且离电时，已压的后台进程额外进入 `PROCESS_MODE_BACKGROUND_BEGIN`（CPU/IO/内存优先级一起降）；亮屏、暂停、切 AC、退出时退出深档或整体还原。只看“真正没窗口的后台进程”（前台、最近用过、有可见窗口的应用整组都不在深档名单里）。
+- 节能开关卡：离电节流 / 插电也节流 / 离电降刷新率（目标 60 / 90 / 120 Hz 下拉）/ **播放音频的程序不节流**（CoreAudio 活跃音频会话，默认开）/ 开机自动启动（HKCU Run）；按钮：启用休眠（UAC）、导出诊断（zip：配置+日志+电池报告+info.txt）、打开日志、退出程序。
+- **音频播放豁免**：`AudioSessions.cs` 枚举 CoreAudio 渲染会话里状态为 Active 的进程（2 秒缓存，任何失败返回空集），Engine 把这些 PID 并入豁免组——后台听歌/看视频（无可见窗口、早过了“最近用过”窗口）不会被节流，也不会进熄屏深档；黑名单仍优先。
+- **跨硬件通用性（v0.9.0）**：无系统电池（`BatteryFlag == 128`）一律按插电处理（台式机安全）；内置白名单加 Synaptics / ELAN / Alps 触摸板与 Realtek / Nahimic / Waves 音频常驻；「补齐推荐白名单」加各家厂商控制中心（ROG / Legion / MSI Center / OMEN / Dell 等）；刷新率目标新增「最低可用」（≥48Hz 最低档，适配 144/165/240Hz 屏）；窗口尺寸下限 640×560 逻辑像素，小屏 / 高 DPI 可滚；诊断包 info.txt 增加 WMI 硬件摘要（CPU/显卡/机型/电池/OS）；安装器要求 Windows 10 1809+。
+- **多屏 / HDR 友好的刷新率切换**：`DisplayPower` 改用 DisplayConfig（`QueryDisplayConfig` / `SetDisplayConfig`），对每条活动显示路径单独改 `refreshRate`，只动刷新率这一项、不重置 HDR/高级颜色；驱动/远程会话不支持时自动回退到原 GDI 主屏逻辑。`display.json` 改为按显示路径记录（兼容旧版单屏格式）。
+- 进程卡：实时列表，每行「加入白名单」链接（点了立刻写入并恢复该进程）。
+- 规则卡：白名单/黑名单文本框 + 添加…（进程多选/搜索/exe 文件选择，即写即生效）+ 移除…（勾选现有规则删除）+ 补齐推荐白名单 + 保存并应用规则（黑名单新增/变更先弹确认）。
+- 托盘：三态图标（运行绿 / 待机灰 / 暂停琥珀），右键原生 `MenuFlyout`，左键唤醒主窗口。
+- 电源事件：隐藏顶层窗口收 `WM_POWERBROADCAST`（电源状态变化、睡眠恢复、显示器开关），不再轮询；同一个隐藏窗口还监听注册消息 `EnergyStarNext.ExitRequest`，用于 `--exit` 的优雅退出请求。
+
+## 行为与配置
+
+| 项 | 说明 |
+|---|---|
+| 节流策略 | 黑名单 > 前台豁免（前台进程 + 父链应用 + 同名进程 + 后代 + 有可见窗口应用的整组）> 最近 2 分钟 > 白名单；只还原自己压过的进程（PID+启动时间 + throttled.json 崩溃对账） |
+| 后台降压 | 常规档：EcoQoS + `IGNORE_TIMER_RESOLUTION` + `IDLE_PRIORITY_CLASS`；熄屏深档再加 `PROCESS_MODE_BACKGROUND_BEGIN` |
+| 离电降刷新率 | 首选 DisplayConfig 按显示路径改 `refreshRate`（多屏逐屏、不动其它模式属性），失败回退 GDI 主屏；原刷新率记录在 `%LOCALAPPDATA%\EnergyStarNext\display.json`，AC/暂停/退出还原并删除，强杀后下次启动可还原 |
+| 音频播放豁免 | `Settings.AudioExemption`（默认 true）；CoreAudio 活跃会话的进程并入豁免组（同前台整组保护，黑名单依然优先） |
+| 前台名解析 | 过滤 DWM cloaked 窗口与自身窗口；UWP 走 `ApplicationFrameHost` 子窗口；拿不到合法 exe 名时退回窗口标题 |
+| 配置 | `%APPDATA%\EnergyStarNext\config.json`（`ExtraWhitelist` / `Blacklist` 支持 `*` `?` 与 `//` 注释；`FirstRunDone` / `TrayHintShown` 为引导标记） |
+| 日志 | `%LOCALAPPDATA%\EnergyStarNext\energy.log`（1MB 滚动） |
+| 测试脚本 | `..\scripts\ui_smoke.py`（按坐标点击/输入/截图）、`..\scripts\power_probe.py`（刷新率与状态文件探针） |
+| 目录 | `release\` 发布产物；`installer\EnergyStarNext.iss` Inno Setup 脚本（+ `runtime_check.ps1` / `runtime_bootstrap.ps1` 运行时检测与补装、`ChineseSimplified.isl` 中文向导）；`scripts\sign.ps1` 可选签名（PFX + signtool，无证书跳过）；`..\.github\workflows\build.yml` CI 占位（build + 自检 + zip 工件）；`..\CHANGELOG.md` 版本历史 |
+
+## 已知边界
+
+- 刷新率走 DisplayConfig（多屏逐屏、只改 refreshRate，不重置 HDR/高级颜色）；驱动或远程会话不支持时自动回退 GDI 主屏逻辑。HDR 开启下的实际效果本机无法验证（本机非 HDR 屏）。
+- 托盘图标必须用 `System.Drawing.Icon` 给 HICON（H.NotifyIcon 的 XAML 位图 IconSource 在 unpackaged WinUI 3 下首帧崩溃，别改回去）。
+- 音频豁免依赖 CoreAudio 活跃会话（播放中才 Active；暂停/静音后会话可能仍 Active，属正常现象，可用开关关闭）。
+- 安装包不内嵌运行时：目标机需 .NET 10 桌面运行时 + Windows App Runtime 2.7（安装向导可自动补装；`dist` / zip 裸跑需自行满足）。
+- 安装目录名带空格（`Programs\EnergyStar Next`）：v0.6 及之前的用户升级后会装到新目录，旧目录（`Programs\EnergyStarNext`）可手动删除。原因是本机曾出现 Inno 往旧目录替换 `EnergyStarNext.exe` 时持续报 MoveFile 5（换任何新目录都成功，且 360 安全卫士在运行，未能进一步定位）。
+- 安装器不再使用 Inno 的 `AppMutex`（它在 `PrepareToInstall` 之前检查，静默安装会直接中止）；关闭运行中实例由 `[Code]` 的 `PrepareToInstall → StopRunningApp` 负责。
+- 没有自动更新（没有更新服务器/发布渠道）；`.github\workflows\build.yml` 只是 build + 自检 + zip 的 CI 占位（Setup.exe / sha256 仍由本机 `scripts\release.ps1` 生成，需要 Inno Setup 6）；`scripts\sign.ps1` 是可选签名脚本（需 PFX 证书与 signtool，未提供时跳过）；`Setup.exe` 默认未签名（首次运行可能被 SmartScreen 提示“未知发布者”）。
+- `..\EnergyStarNext\` 里保留上一代 WinForms 界面文件作参考，不再是入口。
+
+## 许可
+
+GPL-3.0（沿用 EnergyStarX）。

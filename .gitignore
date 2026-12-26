@@ -1,0 +1,16 @@
+# 构建输出
+**/bin/
+**/obj/
+EnergyStarNext.WinUI/dist/
+EnergyStarNext/dist/
+release/
+
+# 本地 / 临时 / 个人文件
+.workbuddy/
+battery-report.html
+_shot*.png
+*.log
+*.tmp
+*.bak
+__pycache__/
+.vs/

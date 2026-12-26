@@ -1,0 +1,43 @@
+name: build
+
+# 占位 CI：push / 手动触发时在 windows-latest 上编译、自检并产出 zip 工件。
+# 正式发布（Setup.exe / sha256）目前由本机 scripts\release.ps1 完成（需要 Inno Setup 6）；
+# 若仓库引入签名证书，可在最后一步调用 scripts\sign.ps1。
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish (x64, Release)
+        run: dotnet publish EnergyStarNext.WinUI/EnergyStarNext.WinUI.csproj -c Release -p:Platform=x64 --nologo
+
+      # 自检入口走 WinUI 启动流程，需要 Windows App Runtime 2.7；runner 上没有时这步会失败但不阻断构建
+      - name: Selftest
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $exe = "EnergyStarNext.WinUI/bin/x64/Release/net10.0-windows10.0.19041.0/publish/EnergyStarNext.exe"
+          & $exe --selftest
+          exit $LASTEXITCODE
+
+      - name: Zip artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Compress-Archive -Path EnergyStarNext.WinUI/bin/x64/Release/net10.0-windows10.0.19041.0/publish/* -DestinationPath release/EnergyStarNext-win-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EnergyStarNext-win-x64
+          path: release/EnergyStarNext-win-x64.zip
