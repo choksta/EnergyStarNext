@@ -50,6 +50,8 @@ internal sealed class TrayController : IDisposable
     private DateTime _pauseUntil = DateTime.MinValue;
     private bool _pauseUntilAc;
     private DateTime _refreshHoldUntil = DateTime.MinValue;
+    private Metrics.BatteryReading _lastReading;
+    private bool _hasReading;
 
     public Settings Settings => _s;
     public Engine Engine => _engine;
@@ -584,14 +586,19 @@ internal sealed class TrayController : IDisposable
         });
     }
 
+    /// <summary>界面刷新用的电源读数：直接用每 5 秒后台采样的最新结果，不再在 UI 线程上查 WMI。</summary>
+    public (bool Online, double Watts) PowerNow() => _hasReading ? (_lastReading.Online, _lastReading.Watts) : Metrics.Power();
+
     private void OnEnergySample(Metrics.BatteryReading r, List<ProcCpuSample> samples)
     {
         if (_disposed) return;
+        _lastReading = r;
+        _hasReading = true;
         long now = Environment.TickCount64;
         if (_lastEnergyTick != 0)
         {
             double dt = (now - _lastEnergyTick) / 1000.0;
-            _energy.Tick(r.Watts * 1000.0, dt, !r.Online, _engine.ActiveNow && !_engine.Paused, DateTime.Now);
+            _energy.Tick(r.Watts * 1000.0, dt, !r.Online, _engine.ActiveNow && !_engine.Paused, DateTime.Now, r.RemainingMWh, r.FullMWh);
             _processEnergy.Tick(samples, dt);
         }
         _lastEnergyTick = now;

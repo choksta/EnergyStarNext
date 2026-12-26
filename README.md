@@ -66,13 +66,14 @@ EnergyStar Next 在电池供电时做三件事，让笔记本续航更长、风�
 - **进程能耗影响排行（v0.12.0）**：每 5 秒同时采样各进程累计 CPU 时间，按增量累计出本次运行的 Top 6 与相对整机平均占用（标注哪些已被节流）；只反映 CPU 占用、不是瓦数，口径写明。
 - **电池健康（v0.12.0）**：后台读 `powercfg /batteryreport`，显示设计容量 / 满充容量 / 损耗 % / 循环次数；读不到显示「未提供」。
 - **导出报告（v0.12.0）**：「导出报告…」把本次会话、今日、A/B 结果、电池健康、进程排行、近 7 天账本写成 `%LOCALAPPDATA%\EnergyStarNext\energy-report-*.md` 并在资源管理器定位。
+- **v0.14.0 能耗口径与界面**：耗电改用电池剩余容量之差记账（覆盖 5 秒采样间隙与待机/唤醒期间；读不到或异常才退回功率×时间）；「约省」= 节流生效时段耗电 × Δ/(1−Δ)（Δ 取可信 A/B 实测中位数）；「能耗与节省」弹窗重排为三块大数字 + 分节（电池健康 / A/B 实测 / 进程 Top 6 带占比小条与一键加白 / 待机诊断 / 近 7 天）+ 可折叠口径说明；休眠状态以 `hiberfil.sys` 是否真的存在为准。
 - **v0.13.0 新增**：「今日约省」改用可信 A/B 实测 Δ% 的**中位数**（保留最近 12 次历史；只测过 1 次会提示复测）；进程能耗 Top 6 每行可「加入白名单」；**待机诊断**（`powercfg /a` 睡眠状态、`/lastwake` 上次唤醒、可唤醒设备 + 「待机报告（需管理员）」按需提权跑 `powercfg /sleepstudy`）、「电池与电源设置」与充电上限建议。
 - 明确**不做**：CPU 时间 × 功耗系数的「能耗模型估算」——看着精确，其实没有依据。
 
 ### 其他
 
 - **单实例**（命名 Mutex；重复启动只把已有窗口拉到前台）
-- **命令行**：`--exit`（请运行中的实例优雅退出，安装器升级时会用）、`--check-update`（检查一次更新并打印结果/退出码）、`--selftest`（89 项逻辑自检）、`--dry-run` / `--dry-run --once --battery`（不改任何东西，只看会压谁）
+- **命令行**：`--exit`（请运行中的实例优雅退出，安装器升级时会用）、`--check-update`（检查一次更新并打印结果/退出码）、`--selftest`（94 项逻辑自检）、`--dry-run` / `--dry-run --once --battery`（不改任何东西，只看会压谁）
 - **安装器**：Inno Setup，免管理员装到 `%LOCALAPPDATA%\Programs\EnergyStar Next`，简体中文/英文向导；启动时自动检测 **.NET 10 桌面运行时** 与 **Windows App Runtime 2.7**，缺哪个就询问并自动下载官方安装器补装；升级前调 `--exit` 优雅关闭正在运行的实例
 - **可自定义**：`%APPDATA%\EnergyStarNext\config.json`（白/黑名单支持 `*` `?` 通配与 `//` 注释）
 
@@ -137,7 +138,7 @@ dotnet publish EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Release -p:Pl
 | `--once` | 只跑一轮决策然后退出（配合 `--dry-run` 可看 `[dry] throttle xxx (pid)` 列表） |
 | `--battery` | 配合 `--once`：假设在电池上 |
 | `--check-update` | 访问 GitHub 检查一次更新并打印 `current=… latest=… hasUpdate=… asset=…`；退出码 0=检查成功，1=失败（不启动界面） |
-| `--selftest` | 逻辑自检（89 项），退出码 0 = 通过 |
+| `--selftest` | 逻辑自检（94 项），退出码 0 = 通过 |
 
 ## 配置与数据
 

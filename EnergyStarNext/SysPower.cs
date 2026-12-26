@@ -51,7 +51,11 @@ internal static class SysPower
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power");
-            return Convert.ToInt32(key?.GetValue("HibernateEnabled") ?? 0) == 1;
+            if (Convert.ToInt32(key?.GetValue("HibernateEnabled") ?? 0) != 1) return false;
+            // 注册表可能是 1 但休眠文件因磁盘空间不足没建出来（powercfg /a 报 0xc000007f，休眠实际不可用）：
+            // 必须 hiberfil.sys 也在，才算真的启用
+            string root = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)) ?? "C:\\";
+            return File.Exists(Path.Combine(root, "hiberfil.sys"));
         }
         catch { return false; }
     }

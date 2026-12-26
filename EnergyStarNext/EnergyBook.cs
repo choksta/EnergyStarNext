@@ -47,6 +47,9 @@ internal sealed class EnergyBook
     private readonly Store _store = new();
     private bool _inSession;
     private double _sessionMWh, _sessionSec;
+    private double _prevRemaining;      // 上一次采样的电池剩余容量（mWh），用于 ΔRemainingCapacity 口径
+    private bool _deltaStalled;         // 固件 30 分钟都不刷新剩余容量 → 本会话退回功率积分
+    private DateTime _deltaZeroSince;
 
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EnergyStarNext", "energy-daily.json");
@@ -106,17 +109,61 @@ internal sealed class EnergyBook
     }
 
     /// <summary>
-    /// 记一次采样：dischargeMw 放电功率（毫瓦），dtSec 距上次采样的秒数，onBattery 是否离电，throttledActive 节流是否生效。
+    /// 记一次采样：dischargeMw 放电功率（毫瓦），dtSec 距上次采样的秒数，onBattery 是否离电，throttledActive 节流是否生效，
+    /// remainingMWh / fullMWh 电池剩余容量与满充容量（读不到传 0）。
+    /// 电量优先用电池剩余容量差（ΔRemainingCapacity）计：它直接反映真实耗电，包含 5 秒采样间隙与待机/唤醒期间的消耗
+    /// （跨睡眠时 dtSec 会被截断，纯功率积分会严重低估）；读不到容量、容量 30 分钟不刷新或差值异常才退回功率×时间积分。
     /// 插电时（onBattery=false）只结束当前会话，不累计任何能量。
     /// </summary>
-    public void Tick(double dischargeMw, double dtSec, bool onBattery, bool throttledActive, DateTime now)
+    public void Tick(double dischargeMw, double dtSec, bool onBattery, bool throttledActive, DateTime now,
+        double remainingMWh = 0, double fullMWh = 0)
     {
         if (double.IsNaN(dtSec) || dtSec <= 0) return;
-        if (dtSec > 120) dtSec = 120; // 睡眠/挂起跨越太久，不能当成持续放电
-        if (!onBattery) { _inSession = false; return; }
+        if (dtSec > 120) dtSec = 120; // 时间口径（离电/节流时长）只认 5 秒采样周期，跨睡眠的大间隔不计入时长
+        if (!onBattery) { _inSession = false; _prevRemaining = 0; _deltaStalled = false; _deltaZeroSince = default; return; }
 
-        if (!_inSession) { _inSession = true; _sessionMWh = 0; _sessionSec = 0; }
-        double mWh = Math.Max(0, dischargeMw) * dtSec / 3600.0; // mW × s ÷ 3600 = mWh
+        if (!_inSession)
+        {
+            _inSession = true; _sessionMWh = 0; _sessionSec = 0;
+            _prevRemaining = 0; _deltaStalled = false; _deltaZeroSince = default;
+        }
+
+        double powerMWh = Math.Max(0, dischargeMw) * dtSec / 3600.0; // mW × s ÷ 3600 = mWh
+        double mWh;
+        if (remainingMWh > 0 && !_deltaStalled)
+        {
+            if (_prevRemaining > 0)
+            {
+                double delta = _prevRemaining - remainingMWh;
+                double cap = fullMWh > 0 ? fullMWh : double.MaxValue;
+                if (delta > 0 && delta <= cap)
+                {
+                    mWh = delta; // 真实耗电（含待机/唤醒/采样间隙）
+                    _deltaZeroSince = default;
+                }
+                else if (delta == 0)
+                {
+                    // 容量读数还没刷新（固件粒度比 5 秒粗）：先记 0，等下次跳变一次补齐，避免功率积分重复计入
+                    mWh = 0;
+                    if (_deltaZeroSince == default) _deltaZeroSince = now;
+                    else if ((now - _deltaZeroSince).TotalMinutes >= 30) { _deltaStalled = true; mWh = powerMWh; }
+                }
+                else
+                {
+                    mWh = powerMWh; // 剩余容量反涨（电量校准）或一跳超过满充：本步退回功率积分
+                }
+            }
+            else
+            {
+                mWh = powerMWh; // 本次离电的第一次采样：只有基准点，按功率积分算这一步
+            }
+            _prevRemaining = remainingMWh;
+        }
+        else
+        {
+            mWh = powerMWh;
+        }
+
         _sessionMWh += mWh;
         _sessionSec += dtSec;
 
@@ -146,12 +193,17 @@ internal sealed class EnergyBook
             .ToList();
     }
 
-    /// <summary>按可信 A/B 实测比例的中位数，推算某天已耗电里大约省了多少 mWh；没有可信实测返回 0。</summary>
+    /// <summary>
+    /// 按可信 A/B 实测比例的中位数，推算某天大约省了多少 mWh；没有可信实测返回 0。
+    /// 只对「节流生效时段」的耗电生效；Δ% 是相对“全部暂停”的基准算的，节流时段耗电 M_on 对应的节省 = M_on × Δ/(1−Δ)。
+    /// </summary>
     public double EstimateSavedMWh(DateTime day)
     {
         double pct = EffectiveDeltaPct;
-        if (pct <= 0) return 0;
-        return Day(day).MWh * pct / 100.0;
+        if (pct <= 0 || pct >= 100) return 0;
+        var d = Day(day);
+        double frac = d.BatterySec > 0 ? Math.Clamp(d.ThrottledSec / d.BatterySec, 0, 1) : 0;
+        return d.MWh * frac * (pct / (100.0 - pct));
     }
 
     /// <summary>把 mWh 折算成“多撑几分钟续航”（用参考功率 W）。</summary>

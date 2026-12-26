@@ -5,8 +5,8 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 ## 怎么跑
 
 - 构建（x64，需 .NET 10 SDK）：`dotnet build EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj -c Debug -p:Platform=x64`
-- 预检（推荐）：`powershell -ExecutionPolicy Bypass -File scripts\preflight.ps1`（Debug 编译 → selftest 89 项 → 干跑 → --check-update）
-- 自检：`EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --selftest`（89 项，退出码 0）；`--check-update` 可实测 GitHub 检查更新（退出码 0=成功）
+- 预检（推荐）：`powershell -ExecutionPolicy Bypass -File scripts\preflight.ps1`（Debug 编译 → selftest 94 项 → 干跑 → --check-update）
+- 自检：`EnergyStarNext.WinUI\bin\x64\Debug\net10.0-windows10.0.19041.0\EnergyStarNext.exe --selftest`（94 项，退出码 0）；`--check-update` 可实测 GitHub 检查更新（退出码 0=成功）
 - 干跑看会压谁：同上的 exe 加 `--dry-run --once --battery`（不改任何东西）
 - 发布：改 `EnergyStarNext.WinUI\EnergyStarNext.WinUI.csproj` 的 `<Version>` → `powershell -ExecutionPolicy Bypass -File scripts\release.ps1`（publish → selftest → dist → zip → Inno Setup 编 Setup → `release\`）→ `gh release create vX.Y.Z release\EnergyStarNext-Setup-X.Y.Z.exe release\EnergyStarNext-Setup-X.Y.Z.exe.sha256 release\EnergyStarNext-vX.Y.Z-win-x64.zip release\EnergyStarNext-vX.Y.Z-win-x64.zip.sha256 --title ... --notes-file ...` 上传 4 个资产（Setup.sha256 供内置更新校验 SHA-256）；**不用 GitHub Actions**（仓库 Actions 已关闭）。发布后可用安装版 `--check-update` 复测，并删掉 `release\` 里的旧版本产物
 - 安装器：`installer\EnergyStarNext.iss`（Inno Setup 6，`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`）。`DefaultDirName` 是 `{autopf}\EnergyStar Next`（带空格，别改回 `EnergyStarNext`：本机 Inno 往旧目录覆盖 exe 恒报 MoveFile 5）
@@ -23,7 +23,7 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 - 单实例：命名 Mutex `Local\EnergyStarNext.SingleInstance`；`--exit` 广播 `RegisterWindowMessage("EnergyStarNext.ExitRequest")`，由 `PowerNotificationWindow` 接收后走 `TrayController.RequestExit()`。
 - 安装器**不要设 `AppMutex`**（Inno 在 `PrepareToInstall` 之前检查，静默安装会中止 exit 1）；关闭运行中实例由 `[Code] PrepareToInstall → StopRunningApp` 调 `--exit`，等不到再 taskkill。`{app}` 常量在 `InitializeSetup` 里不可展开。
 - 豁免优先级：黑名单 > 暂停 > 前台组 / 可见窗口 / 音频 / 最近 N 分钟 / 白名单 > 普通后台；只恢复自己压过的（PID + 启动时间 + `throttled.json` 对账）。
-- 能耗账本 `EnergyBook.cs`（核心）：离电每 5 秒采样 `Metrics.Read()` 积分，写 `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`（干跑不记）；A/B 对照实测按「差值 > 2×均差标准误」判可信，`ComputeAbTest` 有自检、旧记录载入时自动重判。同一采样周期还跑 `ProcessEnergyTracker`（进程 CPU 时间 Top 排行，只算 CPU 占用不是瓦数）；`BatteryHealth.Read()` 后台调 `powercfg /batteryreport` 解析容量/循环（`ParseHtml` 有自检）。
+- 能耗账本 `EnergyBook.cs`（核心）：离电每 5 秒采样 `Metrics.Read()` 积分，写 `%LOCALAPPDATA%\EnergyStarNext\energy-daily.json`（干跑不记）；A/B 对照实测按「差值 > 2×均差标准误」判可信，`ComputeAbTest` 有自检、旧记录载入时自动重判。`Tick` 电量口径：优先 `RemainingMWh` 差（ΔRemainingCapacity，覆盖采样间隙与待机/唤醒）；容量 30 分钟不刷新置 `_deltaStalled` 退回功率积分，差值 ≤0 或 > 满充也退回；`EstimateSavedMWh` = 当日耗电 × 节流覆盖率 × pct/(100−pct)，`TrayController.OnEnergySample` 传 `r.RemainingMWh, r.FullMWh`。主界面刷新用 `TrayController.PowerNow()`（后台 5 秒采样缓存），别在 UI 线程调 `Metrics.Power()`。`SysPower.HibernateEnabled()` = 注册表 HibernateEnabled==1 **且** `hiberfil.sys` 存在（否则 powercfg /h on 建文件失败时误报已启用）。同一采样周期还跑 `ProcessEnergyTracker`（进程 CPU 时间 Top 排行，只算 CPU 占用不是瓦数）；`BatteryHealth.Read()` 后台调 `powercfg /batteryreport` 解析容量/循环（`ParseHtml` 有自检）。
 - 持久化统一走 `Storage.WriteAtomic`（临时文件 + `File.Replace` + `.bak`）；解析失败先 `Storage.BackupCorrupt` 再重建，别直接 `File.WriteAllText`。
 - 检查更新在 `Updater.cs`（核心，纯解析 `ParseReleaseJson` / `TryParseTag` / `ParseSha256` 有自检；网络只用 `CheckAsync` / `DownloadInstallerAsync`，仅访问 GitHub Releases API，不需 token；GitHub API 未登录限流 60 次/小时，403 错误要给出可读提示）。发布必须同时上传 `Setup.exe.sha256`，`CheckAsync` 会抓它、`DownloadInstallerAsync` 校验 SHA-256（缺失则退回大小校验并在界面写明）。更新弹窗 `UpdateDialog` 与 `AddDialog`/`ConfirmDialog` 一样受“WinUI 同时只能开一个 ContentDialog”约束；`OnUpdatePrimary` 始终 `args.Cancel = true` 由代码控制关闭（下载完改按钮为「运行安装包」，点击后启动 Setup 再 `RequestExit()`）；下载中 Secondary 按钮变「取消下载」并 `args.Cancel = true` 保持弹窗打开（取消后提示「已取消下载。」、按钮恢复、`.part` 已删；漏了这个 Cancel 弹窗会被直接关掉）。自动检查受 `Settings.AutoCheckUpdates` 控制，只改按钮文字 + InfoBar，不自动弹窗；更新说明用 `MarkdownLite.ToPlainText` 清洗。`UpdateDialog` 有「跳过此版本」`CheckBox`（写 `Settings.SkippedVersion`）：静默检查走 `Updater.ShouldOffer(hasUpdate, latest, silent ? skipped : "")`，手动检查始终弹窗。
 - `StandbyDiag.cs` 跑 `powercfg /a`、`/lastwake`、`/devicequery wake_armed`：**重定向输出是 OEM 代码页（中文 GBK），不是 UTF-8**，统一用 `StandbyDiag.Decode`（UTF-16 → 严格 UTF-8 → `MultiByteToWideChar(GetOEMCP())` 回退）；直接设 `StandardOutputEncoding = UTF8` 会把中文全解成乱码、解析全错。`/sleepstudy`、`/waketimers` 需要管理员：sleepstudy 走 `SysPower.RunElevated` 按需提权。
@@ -43,6 +43,6 @@ Windows 离电续航工具：WinUI 3 托盘应用 + 纯 C# 核心。对外文档
 
 ## 当前状态
 
-- v0.13.0 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.13.0（P0/P1 收口：配置损坏/异常退出恢复提示、卸载前优雅退出、Top6 一键加白、A/B 历史中位数、待机诊断、临时暂停/演示模式、仅内屏降刷新率、关于与帮助、规则冲突/配置导入导出/进程搜索/跳过版本、隐藏后释放工作集；v0.12.1 修更新弹窗取消下载；v0.12.0 原子写、更新 SHA-256、自动检查开关、电池健康、导出报告、清理 legacy）
+- v0.14.0 已发布：https://github.com/choksta/EnergyStarNext/releases/tag/v0.14.0（复检修复：休眠状态以 hiberfil.sys 为准不再误报、能耗改用 ΔRemainingCapacity 计电、约省改 M×节流覆盖率×Δ/(1−Δ)、UI 线程不再查 WMI、能耗弹窗重排为三块大数字+分节+小条排行+折叠口径；v0.13.0：P0/P1 收口：配置损坏/异常退出恢复提示、卸载前优雅退出、Top6 一键加白、A/B 历史中位数、待机诊断、临时暂停/演示模式、仅内屏降刷新率、关于与帮助、规则冲突/配置导入导出/进程搜索/跳过版本、隐藏后释放工作集；v0.12.1 修更新弹窗取消下载；v0.12.0 原子写、更新 SHA-256、自动检查开关、电池健康、导出报告、清理 legacy）
 - 未做：代码签名（需证书）、Core 类库 + xUnit/FlaUI 重构、英文 UI 资源化；懒加载主窗口（仅做了隐藏后 EmptyWorkingSet）
 - 仅 x64；HDR 下刷新率未实测；Setup 未签名；检查更新支持手动/每 24h 静默查询 + 下载安装包并运行安装向导（不静默后台安装）；无 GitHub Actions

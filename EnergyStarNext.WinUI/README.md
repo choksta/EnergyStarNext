@@ -1,4 +1,4 @@
-# EnergyStar Next v0.13.0（WinUI 3 / Fluent 版）
+# EnergyStar Next v0.14.0（WinUI 3 / Fluent 版）
 
 基于 [EnergyStarX](https://github.com/JasonWei512/EnergyStarX)（GPL-3.0）与 [EnergyStar](https://github.com/imbushuo/EnergyStar) 思路重写的 Windows 11 离电续航工具。界面为 WinUI 3（Windows App SDK 2.7.2，Fluent 原生控件）；共享核心在 `..\EnergyStarNext\`（Engine / AudioSessions / DisplayPower / SysPower / EnergyBook / Updater / Settings / Native / Tests 等）。
 
@@ -6,9 +6,9 @@
 
 ```text
 # 方式一（推荐）：安装包，双击即可（无需管理员，装到 %LOCALAPPDATA%\Programs\EnergyStar Next）
-release\EnergyStarNext-Setup-0.13.0.exe
+release\EnergyStarNext-Setup-0.14.0.exe
 
-# 方式二：release\EnergyStarNext-v0.13.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
+# 方式二：release\EnergyStarNext-v0.14.0-win-x64.zip 解压后双击 install.cmd（脚本安装，效果相同）
 
 # 方式三：不安装，直接跑 dist\EnergyStarNext.exe（约 40.6MB，需要系统已安装下面两个运行时）
 ```
@@ -19,12 +19,13 @@ release\EnergyStarNext-Setup-0.13.0.exe
 - 重新发版：改 `EnergyStarNext.WinUI.csproj` 的 `<Version>` 后运行 `scripts\release.ps1`，一条流水线完成 publish → selftest → 同步 dist（附带安装脚本）→ `release\...zip` + `.sha256` → 用 Inno Setup（`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`，winget 装 `JRSoftware.InnoSetup`）自动同步 `.iss` 版本号并编出 `Setup.exe`；没有 ISCC 则跳过安装包。产物用 `gh release create vX.Y.Z release\EnergyStarNext-Setup-X.Y.Z.exe ...` 上传到 GitHub Releases（不走 Actions）。
 - 单实例：重复启动只会把已有窗口拉到前台（命名 Mutex + FindWindow）。
 - 首次启动弹一次引导；关窗只隐藏到托盘并首次弹气泡提示。
-- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（89 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）/ `--check-update`（检查一次更新并打印结果，退出码 0=成功）。
+- 命令行：`--dry-run`（不改任何东西）/ `--once` / `--battery` / `--selftest`（94 项自检）/ `--exit`（请运行中的实例优雅退出，安装器与脚本在用）/ `--check-update`（检查一次更新并打印结果，退出码 0=成功）。
 
-## 功能（v0.13.0）
+## 功能（v0.14.0）
 
 - **Mica 背景 + 自定义标题栏**，按 `XamlRoot.RasterizationScale` 居中定尺寸（1000×940 逻辑像素）。
 - 状态卡：状态圆点 + 大字状态 + 副标题（离电/插电 · 直流叠加模式 · 休眠状态 · **熄屏深档 待命/已激活** · 前台应用）+ **“证据”一行**（当前放电功率 W / 本次电池已耗 mWh / 本次已压后台 CPU 秒数 / 主屏刷新率 Hz）+ 「能耗详情」按钮 + 暂停/恢复按钮。
+- **v0.14.0 修复 / 优化**：休眠状态改以 `hiberfil.sys` 是否存在为准（不再在休眠文件没建出来时误报「休眠已启用」），「启用休眠」失败会明确提示 C 盘空间不足；耗电记账改用电池剩余容量差（覆盖采样间隙与待机/唤醒），「约省」改按节流覆盖时段 × Δ/(1−Δ) 推算；主界面读数改用后台采样缓存不再每秒查 WMI；**能耗与节省弹窗重排**——顶部三块大数字（本次会话 / 今日 / 今日约省）+ 分节（电池健康 · A/B 对照实测 · 进程 Top 6 带占比小条与加白 · 待机诊断 · 近 7 天）+ 折叠口径说明，弹窗加宽到 720。
 - **v0.13.0 新增**：配置损坏 / 上次异常退出（已还原 N 个进程）启动提示条；托盘菜单「临时暂停 30 分钟 / 1 小时 / 暂停到插电 / 2 小时内不降刷新率（演示/会议）」，状态卡显示「已暂停（暂停至 HH:mm）」，副标题显示演示模式截止时间；「仅降内屏（外接显示器保持原刷新率）」开关；被节流进程搜索框；规则冲突提示（同一规则同时在白/黑名单时黄条提醒）、配置导入/导出（JSON）；「关于与帮助」弹窗（GitHub/Releases、常见问题、重看首次引导、打开配置文件夹）；更新弹窗「跳过此版本」；能耗弹窗：进程 Top 6 每行「加入白名单」、A/B 历史与中位数「约省」、**待机诊断**（powercfg /a、/lastwake、可唤醒设备）+「待机报告（需管理员）」+「电池与电源设置」与充电上限建议；隐藏到托盘后用 `EmptyWorkingSet` 归还工作集；卸载前安装器调 `--exit` 优雅退出。
 - **v0.12.1 修复**：更新弹窗下载中点「取消下载」不再把弹窗关掉——取消后保留弹窗、提示「已取消下载。」、进度条收起、按钮恢复「下载安装包 / 打开发布页」，`.part` 同步删除，可立即重下。
 - **v0.12.0 新增**：节能开关卡加「自动检查更新」开关（关闭后启动不再查询 GitHub，仍可手动检查）；能耗弹窗加**电池健康**（powercfg 电池报告：设计/满充容量、损耗、循环）、**进程能耗影响 Top 6**（按进程 CPU 时间相对整机，只反映 CPU 占用不是瓦数，标注已节流）与「导出报告…」（Markdown 写到 `%LOCALAPPDATA%\EnergyStarNext\energy-report-*.md`）；更新弹窗说明按 Markdown 清洗展示、下载中「打开发布页」变「取消下载」、有 `.sha256` 资产时校验 SHA-256（否则退回大小校验并提示）；配置/账本/显示状态改原子写入并保留 `.bak`，配置损坏时另存 `.corrupt-<时间>`。第一代 WinForms 遗留源码已从仓库移除（git 历史可查）。

@@ -226,33 +226,83 @@
         </ContentDialog>
 
         <ContentDialog x:Name="EnergyDialog" Title="能耗与节省" CloseButtonText="关闭" DefaultButton="Close">
-            <ScrollViewer MaxHeight="620" VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="12" MinWidth="480" MaxWidth="580">
-                    <TextBlock x:Name="EnergySessionText" TextWrapping="Wrap" LineHeight="22" />
-                    <TextBlock x:Name="EnergyHealthText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
-                    <TextBlock x:Name="EnergySavedText" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock x:Name="AbResultText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
-                    <TextBlock x:Name="AbHistoryText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="AbButton" Content="测一测（约 6 分钟）" Click="OnAbTestClick" />
-                        <Button x:Name="EnergyExportButton" Content="导出报告…" Click="OnExportEnergyReportClick"
-                                ToolTipService.ToolTip="把本次会话、电池健康、进程能耗排行与近 7 天账本导出为 Markdown 文件" />
+            <ContentDialog.Resources>
+                <!-- 默认内容最大宽 548 太窄：三块大数字 + 进程行需要约 700 -->
+                <x:Double x:Key="ContentDialogMaxWidth">720</x:Double>
+            </ContentDialog.Resources>
+            <ScrollViewer x:Name="EnergyScroll" MaxHeight="640" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="16" MinWidth="540" MaxWidth="620">
+
+                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="12,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="本次电池会话" Style="{StaticResource SecondaryText}" FontSize="12" />
+                                <TextBlock x:Name="TileSessionValue" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock x:Name="TileSessionSub" Style="{StaticResource SecondaryText}" FontSize="12" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="12,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="今日" Style="{StaticResource SecondaryText}" FontSize="12" />
+                                <TextBlock x:Name="TileTodayValue" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock x:Name="TileTodaySub" Style="{StaticResource SecondaryText}" FontSize="12" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="12,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="今日约省（按实测推算）" Style="{StaticResource SecondaryText}" FontSize="12" />
+                                <TextBlock x:Name="TileSavedValue" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock x:Name="TileSavedSub" Style="{StaticResource SecondaryText}" FontSize="12" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="电池健康" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="EnergyHealthText" TextWrapping="Wrap" />
+                        <TextBlock x:Name="EnergyChargeHintText" Style="{StaticResource SecondaryText}" FontSize="12" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="StandbyReportButton" Content="待机报告（需管理员）…" Click="OnSleepStudyClick"
-                                ToolTipService.ToolTip="按需提权生成 Windows 的 Modern Standby 待机诊断报告（powercfg /sleepstudy），并在浏览器中打开" />
-                        <Button x:Name="BatterySettingsButton" Content="电池与电源设置…" Click="OnBatterySettingsClick"
-                                ToolTipService.ToolTip="打开 Windows 的电池设置（节电模式等；充电上限通常在厂商控制中心里）" />
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="节能效果对照实测（A/B）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="AbResultText" TextWrapping="Wrap" />
+                        <TextBlock x:Name="AbHistoryText" Style="{StaticResource SecondaryText}" FontSize="12" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="AbButton" Content="测一测（约 6 分钟）" Click="OnAbTestClick" />
+                            <Button x:Name="EnergyExportButton" Content="导出报告…" Click="OnExportEnergyReportClick"
+                                    ToolTipService.ToolTip="把本次会话、电池健康、进程能耗排行与近 7 天账本导出为 Markdown 文件" />
+                        </StackPanel>
+                        <TextBlock x:Name="AbStatusText" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <TextBlock x:Name="AbStatusText" VerticalAlignment="Center" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
-                    <TextBlock Text="本次运行 · 进程能耗影响（按 CPU 时间，Top 6；可一键加白）" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <StackPanel x:Name="ProcessTopPanel" Spacing="2" />
-                    <TextBlock Text="待机诊断（无需管理员）" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock x:Name="EnergyStandbyText" TextWrapping="Wrap" Style="{StaticResource SecondaryText}" />
-                    <TextBlock Text="近 7 天（全部记录在本机）" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock x:Name="EnergyHistoryText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" />
-                    <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="12"
-                               Text="口径：耗电来自电池固件读数（root\WMI BatteryStatus 的放电功率），每 5 秒采样积分，误差几个百分点；「约省」= 当日耗电 × 可信对照实测差值比例的中位数，没有可靠实测就不推算。对照实测=同一台机、离电下「节能生效」与「全部暂停」各 3 分钟的平均放电功率之差，受后台负载影响；多测几次取中位数更稳。进程能耗影响按各进程 CPU 时间相对整机（全部核心）折算，只反映 CPU 占用，不是瓦数；电池健康读自 powercfg 电池报告。待机状态来自 powercfg /a、/lastwake、/devicequery wake_armed；完整待机报告（sleepstudy）需管理员权限，按需生成。" />
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="进程能耗影响（本次运行 · Top 6）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <StackPanel x:Name="ProcessTopPanel" Spacing="3" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="待机诊断" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="EnergyStandbyText" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="StandbyReportButton" Content="待机报告（需管理员）…" Click="OnSleepStudyClick"
+                                    ToolTipService.ToolTip="按需提权生成 Windows 的 Modern Standby 待机诊断报告（powercfg /sleepstudy），并在浏览器中打开" />
+                            <Button x:Name="BatterySettingsButton" Content="电池与电源设置…" Click="OnBatterySettingsClick"
+                                    ToolTipService.ToolTip="打开 Windows 的电池设置（节电模式等；充电上限通常在厂商控制中心里）" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="近 7 天（全部记录在本机）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="EnergyHistoryText" FontFamily="Consolas" Style="{StaticResource SecondaryText}" TextWrapping="NoWrap" FontSize="12" />
+                    </StackPanel>
+
+                    <Expander Header="口径说明（数据怎么来的）" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,4"
+                                   Text="耗电 = 电池剩余容量之差（每 5 秒读一次，覆盖采样间隙与待机/唤醒期间的真实消耗）；读不到容量或读数异常时退回「放电功率 × 时间」。约省 = 节流生效时段的耗电 × Δ/(100−Δ)，Δ 取可信对照实测的中位数，没有可信实测就不推算。对照实测 = 同一台机、离电下「节能生效」与「全部暂停」各 3 分钟的平均放电功率之差，差值超过 2 倍标准误才可信，受后台负载影响，建议多测几次。进程排行按 CPU 时间相对整机（全部核心）折算，只反映 CPU 占用，不是瓦数。电池健康读自 powercfg 电池报告；待机状态来自 powercfg /a、/lastwake、/devicequery wake_armed，完整报告（sleepstudy）需管理员权限。" />
+                    </Expander>
                 </StackPanel>
             </ScrollViewer>
         </ContentDialog>

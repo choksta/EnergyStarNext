@@ -96,6 +96,9 @@ public sealed partial class MainWindow : Window
         _infoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _infoTimer.Tick += (_, _) => { _infoTimer.Stop(); RuleInfo.IsOpen = false; };
 
+        // 弹窗打开时焦点会落到第一个可聚焦控件（测一测按钮）把内容滚下去；打开后把滚动位置拉回顶部，三块大数字先露出来
+        EnergyDialog.Opened += (_, _) => DispatcherQueue.TryEnqueue(() => EnergyScroll.ChangeView(null, 0, null, true));
+
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => { if (_appWindow.IsVisible) RefreshState(); };
         _timer.Start();
@@ -200,7 +203,7 @@ public sealed partial class MainWindow : Window
             SubText.Text = $"{(onBattery ? "离电" : "插电")} · 直流模式：{SysPower.OverlayName()} · 休眠{(SysPower.HibernateEnabled() ? "已启用" : "未启用")} · 熄屏深档{(eng.DeepActive ? "已激活" : "待命")} · 前台：{(fg.Length > 0 ? fg : "—")}"
                            + (holdDetail.Length > 0 ? " · " + holdDetail : "");
 
-            var (online, watts) = Metrics.Power();
+            var (online, watts) = _ctl.PowerNow();
             var book = _ctl.EnergyBook;
             string sessionTxt = book.SessionSec > 0 ? $"本次电池已耗 {book.SessionMWh:0} mWh" : "本次电池已耗 —";
             MetricsText.Text = $"{(online ? "电源已接入" : $"当前放电 {watts:0.0} W")} · {sessionTxt} · 本次已压后台 CPU {eng.ThrottledCpuMs / 1000.0:0.0} s · 主屏 {DisplayPower.CurrentRefreshHz()} Hz";
@@ -268,70 +271,73 @@ public sealed partial class MainWindow : Window
          : sec >= 3600 ? $"{(int)(sec / 3600)}h{(int)(sec % 3600 / 60):00}m"
          : $"{(int)(sec / 60)}m";
 
+    private static string Wh(double mWh) => Math.Abs(mWh) >= 1000 ? $"{mWh / 1000.0:0.0} Wh" : $"{mWh:0} mWh";
+
     private void RefreshEnergyDialog()
     {
         if (!_energyOpen) return;
         var book = _ctl.EnergyBook;
         var ab = book.LastAbTest;
         var today = book.Today;
+        double full = Metrics.FullCapacityMWh;
 
-        // 本次会话 + 今日
-        var sb = new StringBuilder();
+        // 三块大数字：本次会话 / 今日 / 今日约省
         if (book.SessionSec > 0)
         {
-            double avgW = book.SessionSec > 0 ? book.SessionMWh / (book.SessionSec / 3600.0) / 1000.0 : 0;
-            sb.Append($"本次电池会话：{Dur(book.SessionSec)} · 已耗 {book.SessionMWh:0} mWh");
-            double full = Metrics.FullCapacityMWh;
-            if (full > 0) sb.Append($"（电池容量 {book.SessionMWh / full * 100:0.0}%）");
-            sb.Append($" · 平均 {avgW:0.0} W");
+            double avgW = book.SessionMWh / (book.SessionSec / 3600.0) / 1000.0;
+            TileSessionValue.Text = Wh(book.SessionMWh);
+            TileSessionSub.Text = $"{Dur(book.SessionSec)} · 平均 {avgW:0.0} W" + (full > 0 ? $" · 占电池 {book.SessionMWh / full * 100:0.0}%" : "");
         }
-        else sb.Append("本次电池会话：暂无数据（接着电源，或本次启动后还没离电过）");
-        sb.Append('\n');
-        sb.Append($"今日：离电 {Dur(today.BatterySec)} · 耗电 {today.MWh:0} mWh · 节流覆盖 {Dur(today.ThrottledSec)}");
-        if (today.BatterySec > 0) sb.Append($"（占离电 {today.ThrottledSec / today.BatterySec * 100:0}%）");
-        EnergySessionText.Text = sb.ToString();
-
-        var health = _ctl.BatteryInfo;
-        if (health != null)
+        else
         {
-            string design = health.DesignMWh > 0 ? $"{health.DesignMWh:0} mWh" : "—";
-            string fullH = health.FullMWh > 0 ? $"{health.FullMWh:0} mWh" : "—";
-            string wear = health.DesignMWh > 0 && health.FullMWh > 0 ? $"{health.WearPct:0.0}%" : "—";
-            string cyc = health.Cycles.HasValue ? $"{health.Cycles} 次" : "未提供";
-            EnergyHealthText.Text = $"电池健康：设计 {design} · 满充 {fullH} · 损耗 {wear} · 循环 {cyc}\n充电习惯：厂商控制中心若有「充电上限 / 养护模式（如 80%）」建议开启，长期插电更护电池；没有就到「电池设置」里开节电模式。";
+            TileSessionValue.Text = "—";
+            TileSessionSub.Text = "接电源中，或本次启动后还没离电过";
         }
-        else EnergyHealthText.Text = "电池健康：读取中或当前设备不支持…";
+        TileTodayValue.Text = today.BatterySec > 0 ? Wh(today.MWh) : "—";
+        TileTodaySub.Text = today.BatterySec > 0
+            ? $"离电 {Dur(today.BatterySec)} · 节流覆盖 {today.ThrottledSec / today.BatterySec * 100:0}%"
+            : "今天还没有离电记录";
 
-        // 节省（按可信对照实测 Δ% 的中位数推算；单次波动大，多次取中位数更稳）
+        // 约省（按可信对照实测 Δ% 的中位数、只对节流生效时段的耗电生效）
         double pct = book.EffectiveDeltaPct;
         int relN = book.ReliableAbCount;
         double saved = book.EstimateSavedMWh(DateTime.Now);
         if (ab != null && pct > 0 && saved > 0)
         {
             double min = EnergyBook.SavedMinutes(saved, ab.AvgOnW);
-            EnergySavedText.Text = relN > 1
-                ? $"今日约省 {saved:0} mWh ≈ {min:0.#} 分钟续航（按 {relN} 次可信对照实测的中位数 −{pct:0.#}% 推算）"
-                : $"今日约省 {saved:0} mWh ≈ {min:0.#} 分钟续航（按可信对照实测 −{pct:0.#}% 推算）";
-        }
-        else if (ab != null && pct > 0)
-        {
-            EnergySavedText.Text = "今日约省：今天还没有离电记录";
-        }
-        else if (ab != null)
-        {
-            EnergySavedText.Text = "今日约省：对照实测不可靠 / 没测出收益，暂不推算（可以重测）";
+            TileSavedValue.Text = $"{Wh(saved)} ≈ {min:0.#} 分钟";
+            TileSavedSub.Text = (relN > 1 ? $"按 {relN} 次可信实测中位数 −{pct:0.#}% 推算" : $"按可信实测 −{pct:0.#}% 推算") + "（仅节流时段）";
         }
         else
         {
-            EnergySavedText.Text = "今日约省：—（还没做过对照实测，点下面「测一测」）";
+            TileSavedValue.Text = "—";
+            TileSavedSub.Text = ab == null ? "还没做过对照实测，点下方「测一测」"
+                : pct > 0 ? "今天还没有离电记录"
+                : "上次对照实测不可靠，可重测";
         }
 
-        AbResultText.Text = ab == null ? "对照实测：还没有结果"
-            : $"最近一次（{ab.Time}）：节能生效 {ab.AvgOnW:0.0} W vs 全部暂停 {ab.AvgOffW:0.0} W → 省 {ab.DeltaW:0.0} W（{ab.DeltaPct:0.#}%）· 标准误 ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}";
+        var health = _ctl.BatteryInfo;
+        if (health != null)
+        {
+            string design = health.DesignMWh > 0 ? Wh(health.DesignMWh) : "—";
+            string fullH = health.FullMWh > 0 ? Wh(health.FullMWh) : "—";
+            string wear = health.DesignMWh > 0 && health.FullMWh > 0 ? $"{health.WearPct:0.0}%" : "—";
+            string cyc = health.Cycles.HasValue ? $"{health.Cycles} 次" : "未提供";
+            EnergyHealthText.Text = $"设计 {design} · 满充 {fullH} · 损耗 {wear} · 循环 {cyc}";
+            EnergyChargeHintText.Text = "充电习惯：厂商控制中心若有「充电上限 / 养护模式（如 80%）」建议开启，长期插电更护电池。";
+        }
+        else
+        {
+            EnergyHealthText.Text = "读取中或当前设备不支持…";
+            EnergyChargeHintText.Text = "";
+        }
+
+        AbResultText.Text = ab == null ? "还没有结果，点下面「测一测」跑一次（离电、约 6 分钟）。"
+            : $"最近一次 {ab.Time}：节能生效 {ab.AvgOnW:0.0} W ｜ 全部暂停 {ab.AvgOffW:0.0} W → 省 {ab.DeltaW:0.0} W（−{ab.DeltaPct:0.#}%）· ±{ab.SeW:0.0} W · 样本 {ab.SamplesOn}/{ab.SamplesOff} · {ab.Note}";
         var hist = book.AbHistory;
         AbHistoryText.Text = hist.Count == 0 ? "" :
             $"历史 {hist.Count} 次（可信 {relN} 次）：" + string.Join("，", hist.Take(6).Select(a => $"{a.DeltaPct:0.#}%{(a.Reliable ? "" : "（不可信）")}"))
-            + (relN == 1 ? " · 只测过 1 次，建议换不同负载再测几次，中位数更稳。" : " · 「约省」按可信值的中位数推算。");
+            + (relN == 1 ? " · 只测过 1 次，换不同负载再测几次更稳。" : "");
         AbStatusText.Text = _ctl.AbTestStatus;
         AbButton.IsEnabled = !_ctl.AbTestRunning;
 
@@ -341,12 +347,14 @@ public sealed partial class MainWindow : Window
 
         // 近 7 天
         var h = new StringBuilder();
-        bool canEst = ab != null && ab.Reliable && ab.DeltaPct > 0;
         foreach (var kv in book.RecentDays(7))
         {
             var d = kv.Value;
-            string est = canEst ? $"{d.MWh * ab!.DeltaPct / 100.0:0} mWh" : "—";
-            h.AppendLine($"{kv.Key}  离电 {Dur(d.BatterySec),6}  耗电 {d.MWh,6:0} mWh  节流 {Dur(d.ThrottledSec),6}  约省 {est}");
+            double est = pct > 0 && pct < 100 && d.BatterySec > 0
+                ? d.MWh * Math.Clamp(d.ThrottledSec / d.BatterySec, 0, 1) * (pct / (100.0 - pct)) : 0;
+            string estTxt = est > 0 ? Wh(est) : "—";
+            string cov = d.BatterySec > 0 ? $"{d.ThrottledSec / d.BatterySec * 100:0}%" : "—";
+            h.AppendLine($"{kv.Key}  离电 {Dur(d.BatterySec),6}  耗电 {Wh(d.MWh),7}  节流覆盖 {cov,4}  约省 {estTxt}");
         }
         EnergyHistoryText.Text = h.Length > 0 ? h.ToString().TrimEnd() : "（暂无记录）";
     }
@@ -362,23 +370,38 @@ public sealed partial class MainWindow : Window
             return;
         }
         var throttledSet = new HashSet<string>(_ctl.Engine.ThrottledSnapshot().Select(x => $"{x.Pid}:{x.Name}"));
+        double maxPct = Math.Max(0.1, top.Max(r => r.AvgCpuPct));
         foreach (var row in top)
         {
-            var g = new Grid { ColumnSpacing = 8 };
+            // 名称 | 小条 + 指标 | 加入白名单
+            var g = new Grid { ColumnSpacing = 10 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            string mark = throttledSet.Contains($"{row.Pid}:{row.Name}") ? "  已节流" : "";
             g.Children.Add(new TextBlock
             {
-                Text = $"{row.Name,-22} cpu {row.CpuMs / 1000.0,5:0.0}s  全机平均 {row.AvgCpuPct,4:0.0}%{mark}",
+                Text = row.Name,
                 FontFamily = new FontFamily("Consolas"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var mid = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            mid.Children.Add(new ProgressBar { Width = 90, Minimum = 0, Maximum = 100, Value = row.AvgCpuPct / maxPct * 100, VerticalAlignment = VerticalAlignment.Center });
+            string mark = throttledSet.Contains($"{row.Pid}:{row.Name}") ? " · 已节流" : "";
+            mid.Children.Add(new TextBlock
+            {
+                Text = $"CPU {row.CpuMs / 1000.0:0.0} s · 全机平均 {row.AvgCpuPct:0.0}%{mark}",
                 Style = secondary,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.NoWrap,
             });
+            Grid.SetColumn(mid, 1);
+            g.Children.Add(mid);
             string exe = row.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? row.Name : row.Name + ".exe";
             var btn = new HyperlinkButton { Content = "加入白名单", Padding = new Thickness(6, 2, 6, 2), FontSize = 12, Tag = exe };
             btn.Click += OnTopWhitelistClick;
-            Grid.SetColumn(btn, 1);
+            Grid.SetColumn(btn, 2);
             g.Children.Add(btn);
             ProcessTopPanel.Children.Add(g);
         }
@@ -479,7 +502,7 @@ public sealed partial class MainWindow : Window
         double saved = book.EstimateSavedMWh(DateTime.Now);
         double pct = book.EffectiveDeltaPct;
         if (ab != null && pct > 0 && saved > 0)
-            sb.AppendLine($"- 今日约省：{saved:0} mWh ≈ {EnergyBook.SavedMinutes(saved, ab.AvgOnW):0.#} 分钟续航（按 {book.ReliableAbCount} 次可信对照实测的中位数 −{pct:0.#}% 推算）");
+            sb.AppendLine($"- 今日约省：{saved:0} mWh ≈ {EnergyBook.SavedMinutes(saved, ab.AvgOnW):0.#} 分钟续航（按 {book.ReliableAbCount} 次可信对照实测中位数 −{pct:0.#}% 推算，只算节流生效时段）");
         else sb.AppendLine("- 今日约省：—（无可靠对照实测）");
         sb.AppendLine();
         sb.AppendLine("## A/B 对照实测");
@@ -505,7 +528,7 @@ public sealed partial class MainWindow : Window
         foreach (var kv in book.RecentDays(7))
             sb.AppendLine($"| {kv.Key} | {Dur(kv.Value.BatterySec)} | {kv.Value.MWh:0} | {Dur(kv.Value.ThrottledSec)} |");
         sb.AppendLine();
-        sb.AppendLine("> 口径：耗电为电池固件放电功率 5 秒采样积分；进程排行仅反映 CPU 时间相对整机容量，不是瓦数。");
+        sb.AppendLine("> 口径：耗电 = 电池剩余容量之差（每 5 秒采样，覆盖待机/唤醒；读不到时退回放电功率×时间）；约省 = 节流时段耗电 × Δ/(100−Δ)；进程排行仅反映 CPU 时间相对整机容量，不是瓦数。");
         return sb.ToString();
     }
 
@@ -609,9 +632,11 @@ public sealed partial class MainWindow : Window
     {
         int rc = await Task.Run(_ctl.TunePower);
         RefreshState();
-        if (rc == 0) ShowInfo("已启用系统休眠，并设为离电 15 分钟后自动休眠");
-        else if (rc == -2) ShowInfo("已取消（未获得管理员授权）", InfoBarSeverity.Informational);
-        else ShowInfo("设置休眠失败，详见日志", InfoBarSeverity.Error);
+        if (rc == -2) { ShowInfo("已取消（未获得管理员授权）", InfoBarSeverity.Informational); return; }
+        if (rc != 0) { ShowInfo("设置休眠失败，详见日志", InfoBarSeverity.Error); return; }
+        // powercfg /hibernate on 失败时后面那条 /change 仍会返回 0：以 hiberfil.sys 是否真的建出来为准
+        if (SysPower.HibernateEnabled()) ShowInfo("已启用系统休眠，并设为离电 15 分钟后自动休眠");
+        else ShowInfo("未能启用休眠：休眠文件没建出来（多半是 C 盘空间不足，需要约内存 40% 的空闲）。清点 C 盘后再点一次。", InfoBarSeverity.Error);
     }
 
     private void OnExportClick(object sender, RoutedEventArgs e) => RunExportDiagnostics();

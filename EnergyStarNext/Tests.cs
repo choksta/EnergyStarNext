@@ -220,12 +220,39 @@ internal static class Tests
             book2.SaveAbTest(new AbTestResult { DeltaPct = 30, Reliable = true, DeltaW = 6 });
             book2.SaveAbTest(new AbTestResult { DeltaPct = 50, Reliable = false, DeltaW = 1 });
             Check(Math.Abs(book2.EffectiveDeltaPct - 20) < 1e-9 && book2.ReliableAbCount == 2, "energy: effective delta is median of reliable tests");
-            Check(Math.Abs(book2.EstimateSavedMWh(tb) - book2.DayOf(tb).MWh * 0.20) < 1e-6, "energy: saved estimate uses median");
+            Check(Math.Abs(book2.EstimateSavedMWh(tb) - book2.DayOf(tb).MWh * (0.20 / 0.80)) < 1e-6, "energy: saved estimate uses median and Δ/(1−Δ)");
             Check(book2.LastAbTest != null && book2.AbHistory.Count == 3 && book2.AbHistory[0].DeltaPct == 50, "energy: ab history newest first");
             var book2r = new EnergyBook(tmpBook2);
             Check(book2r.AbHistory.Count == 3 && Math.Abs(book2r.EffectiveDeltaPct - 20) < 1e-9, "energy: ab history survives reload");
         }
         finally { try { File.Delete(tmpBook2); } catch { } }
+
+        // v0.14 能耗口径：ΔRemainingCapacity 计电（覆盖睡眠间隔），异常回退；约省按节流覆盖占比 × Δ/(1−Δ)
+        string tmpBook3 = Path.Combine(Path.GetTempPath(), $"esn-energy-test-{Guid.NewGuid():N}.json");
+        string tmpBook4 = Path.Combine(Path.GetTempPath(), $"esn-energy-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            var book3 = new EnergyBook(tmpBook3);
+            var tc = new DateTime(2026, 12, 27, 11, 0, 0);
+            book3.Tick(15000, 5, true, true, tc, 50000, 99000);                                  // 基准点：功率积分 15W×5s
+            double first = book3.SessionMWh;
+            Check(Math.Abs(first - 15000 * 5 / 3600.0) < 0.01, "energy: first battery sample uses power integration as baseline");
+            book3.Tick(15000, 300, true, true, tc.AddSeconds(300), 49000, 99000);                // 300s 大间隔（睡眠后醒来）：Δ容量 1000 mWh 精确入账
+            Check(Math.Abs(book3.SessionMWh - (first + 1000)) < 0.01, "energy: remaining-capacity delta captures sleep gap exactly");
+            book3.Tick(15000, 5, true, true, tc.AddSeconds(305), 49100, 99000);                  // 剩余容量反涨（校准）：退回功率积分
+            Check(Math.Abs(book3.SessionMWh - (first + 1000 + 15000 * 5 / 3600.0)) < 0.01, "energy: negative delta falls back to power integration");
+            book3.Tick(0, 5, false, false, tc.AddSeconds(310), 49100, 99000);                    // 接上电源：会话结束
+            book3.Tick(15000, 5, true, true, tc.AddSeconds(315), 48000, 99000);                  // 新会话：重新建基准
+            Check(book3.SessionMWh < 25, "energy: new battery session resets delta baseline");
+
+            var book4 = new EnergyBook(tmpBook4);
+            var td = new DateTime(2026, 12, 27, 12, 0, 0);
+            for (int i = 0; i < 100; i++) book4.Tick(10000, 5, true, i < 50, td.AddSeconds(i * 5)); // 一半时间节流生效
+            book4.SaveAbTest(new AbTestResult { DeltaPct = 20, Reliable = true, DeltaW = 4 });
+            double expected = book4.DayOf(td).MWh * 0.5 * (20.0 / 80.0);
+            Check(expected > 0 && Math.Abs(book4.EstimateSavedMWh(td) - expected) < 1e-6, "energy: saved = covered energy x Δ/(1−Δ)");
+        }
+        finally { try { File.Delete(tmpBook3); } catch { } try { File.Delete(tmpBook4); } catch { } }
 
         var sd = new StandbyDiagInfo();
         StandbyDiag.ParseSleepStates("此系统上有以下睡眠状态:\n    待机 (S0 低电量待机) 连接的网络\n\n此系统上没有以下睡眠状态:\n    待机 (S3)\n\t系统固件不支持此待机状态。\n    休眠\n", sd);
