@@ -529,7 +529,25 @@ internal sealed class TrayController : IDisposable
         {
             if (_disposed) return;
             _engine.SetDisplayOff(displayOff);
+            if (!displayOff) ReassertDisplayAfterResume();
             _win.RefreshState();
+        });
+    }
+
+    /// <summary>
+    /// 亮屏/睡眠恢复后，系统或显卡驱动可能把刷新率重置回默认（合盖再打开 60→120）。
+    /// 离电且策略生效时检查一次：还是降过的状态就什么都不做，被系统改回去就重新降。
+    /// </summary>
+    private void ReassertDisplayAfterResume(bool retry = true)
+    {
+        if (_disposed) return;
+        if (!_s.DryRun && !_engine.Paused && _s.SwitchRefreshRateOnBattery && DateTime.Now >= _refreshHoldUntil && SysPower.IsOnBattery())
+            _display.Reapply(_s.BatteryRefreshRate, _s.RefreshInternalOnly);
+        if (!retry) return;
+        // 亮屏事件可能比驱动真正切回默认模式早一拍：2 秒后再确认一次
+        _ = Task.Delay(2000).ContinueWith(_ =>
+        {
+            if (!_disposed && !_s.DryRun) _win.DispatcherQueue.TryEnqueue(() => ReassertDisplayAfterResume(false));
         });
     }
 
@@ -545,6 +563,7 @@ internal sealed class TrayController : IDisposable
                 {
                     _engine.OnForeground(Native.GetForegroundWindow());
                     _engine.RequestPass(1000);
+                    ReassertDisplayAfterResume();
                 }
                 bool battery = SysPower.IsOnBattery();
                 if (battery != _lastBattery)

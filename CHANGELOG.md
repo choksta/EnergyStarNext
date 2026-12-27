@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.14.1 — 2026-12-27
+
+- **修复：合盖待机后再打开，离电刷新率从 60Hz 变回 120Hz 不再自动降。** 原因：新式待机唤醒后系统/驱动会把刷新率重置回默认，而 `TrayController.OnPowerEvent` 只在电源状态变化（离电↔插电）时重套用显示策略；一直离电就不会重套，且 `DisplayPower._lowered` 还是 true 导致 `LowerTo` 直接返回，日志里提交 05:11 睡到 15:45 醒来只有 `display: on` 没有 `lowered`。
+  - 新增 `DisplayPower.Reapply(target, internalOnly)`：已降过且当前有屏幕刷新率又高于目标时，按记录重新降一次（重降失败保留原记录，AC/退出时仍能还原）；没被改回去则零侧效。
+  - `TrayController.ReassertDisplayAfterResume()` 在**睡眠恢复事件**和**亮屏事件**后调用，并在 2 秒后复查一次（亮屏事件可能比驱动切回默认早一拍）；暂停 / 演示模式 / 插电 / 干跑时不动。
+- 验证（Debug 真机，离电）：启动后降到 60Hz → 外部强制改回 120Hz（模拟系统重置）→ 触发复查 → 日志 `display: refresh rose above 60Hz after resume -> re-applying` + `display: lowered 1 display(s) toward 60Hz (battery)`，刷新率回到 60Hz。`--selftest` 94 项通过。
+
 ## v0.14.0 — 2026-12-27
 
 复检全部功能与能耗算法，修掉 3 个真问题 + 重排「能耗与节省」弹窗。

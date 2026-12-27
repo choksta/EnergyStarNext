@@ -161,6 +161,47 @@ internal sealed class DisplayPower
     /// <summary>主屏当前刷新率（Hz），读取失败返回 0。</summary>
     public static uint CurrentRefreshHz() => Current(out _, out _, out _, out uint f) ? f : 0;
 
+    /// <summary>
+    /// 合盖/待机唤醒后，系统或显卡驱动常把刷新率重置回默认（现象：离电 60Hz 睡一觉醒来变 120Hz）。
+    /// 已经降过、且当前有屏幕的刷新率又高于目标时，按原记录重新降一次；正常（仍低于目标）什么都不做。
+    /// </summary>
+    public void Reapply(int target, bool internalOnly = false)
+    {
+        if (!_lowered) return;
+        if (!QueryActive(out var paths, out _) || paths.Length == 0)
+        {
+            // 读不到当前拓扑：只有旧版 GDI 记录时按原状态重放一次（Legacy 内部会自己判断当前频率）
+            if (_legacyFreq > 0)
+            {
+                var bak = (_legacyW, _legacyH, _legacyBpp, _legacyFreq);
+                _lowered = false; _legacyFreq = 0;
+                if (!LowerToLegacy(target)) { (_legacyW, _legacyH, _legacyBpp, _legacyFreq) = bak; _lowered = true; }
+            }
+            return;
+        }
+        bool anyHigh = false;
+        foreach (var p in paths)
+        {
+            if (p.targetInfo.targetAvailable == 0) continue;
+            if (internalOnly && !IsInternalTarget(p.targetInfo)) continue;
+            if (p.targetInfo.refreshRate.Denominator == 0 || p.targetInfo.refreshRate.Numerator == 0) continue;
+            double cur = (double)p.targetInfo.refreshRate.Numerator / p.targetInfo.refreshRate.Denominator;
+            if (cur > target + 1) { anyHigh = true; break; }
+        }
+        if (!anyHigh) return;
+
+        Log.Info($"display: refresh rose above {target}Hz after resume -> re-applying");
+        var savedBackup = _saved.ToList();
+        _lowered = false;
+        _saved.Clear();
+        if (!LowerTo(target, internalOnly))
+        {
+            // 重降失败（无可用模式等）：保留原来的记录，后续 AC/退出时仍能还原
+            _saved.AddRange(savedBackup);
+            _lowered = true;
+        }
+    }
+
     // ---------- DisplayConfig 实现 ----------
 
     private static bool QueryActive(out Native.DISPLAYCONFIG_PATH_INFO[] paths, out Native.DISPLAYCONFIG_MODE_INFO[] modes)
